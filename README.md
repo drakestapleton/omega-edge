@@ -4,6 +4,8 @@ A pure seeded-OM-2 (`om2`) RFC 8446 TLS 1.3 edge server, Layer-4 SNI passthrough
 
 Nothing here is for sale. There is no login, no email wall, no waitlist, no telemetry, and no cookies. Every `.om` source file, build script, security gate, and raw Raspberry Pi 5 benchmark receipt is in this repository so you can verify every number offline on your own hardware.
 
+- **Full Engineering & Security Report:** [`docs/reports/pi5-soak-20261127.md`](docs/reports/pi5-soak-20261127.md) (complete Pi 5 TLS 1.3 saturation ladder, 120s stepped soak, `omega-tunnel` LAN benchmarks, `33/33` security gate, honest boundaries, and SHA-256 provenance)
+- **Live Web Report (Vector Charts):** [https://interplane.io/omega/edge/](https://interplane.io/omega/edge/)
 - **Primary Mirror (Interplane):** `https://interplane.io/drakestapleton/omega-edge.git`
 - **Public Mirror (GitHub):** `https://github.com/drakestapleton/omega-edge`
 - **Immutable Pi 5 Evidence Bundle (`2026-11-27`):** [`docs/evidence/pi5-soak-20261127/`](docs/evidence/pi5-soak-20261127/)
@@ -247,13 +249,16 @@ omega-edge/
 │   ├── build.sh                                 # Pure-OM-2 static AArch64 build (zero C / zero gcc)
 │   ├── verify_security.sh                       # Self-contained ephemeral-cert security & parity gate
 │   └── bench_pi5_soak.py                        # Zero-dep Python 3 saturation & 1 Hz soak harness
-└── docs/evidence/pi5-soak-20261127/
-    ├── bench_pi5_results.json                   # Complete Pi 5 ladder + soak JSON
-    ├── soak_omega_pi5.csv                       # 120s 1 Hz Omega soak telemetry
-    ├── soak_nginx_pi5.csv                       # 60s 1 Hz Nginx soak telemetry
-    ├── security_gate_pi5.txt                    # 33/33 Pi 5 security gate log
-    ├── env_pi5.txt                              # Pi 5 hardware, OS, nginx, binary SHA-256s
-    └── SHA256SUMS.txt                           # Repo-root-relative SHA-256 manifest
+└── docs/
+    ├── reports/
+    │   └── pi5-soak-20261127.md                 # Full Pi 5 saturation, 120s soak & security report
+    └── evidence/pi5-soak-20261127/
+        ├── bench_pi5_results.json               # Complete Pi 5 ladder + soak JSON
+        ├── soak_omega_pi5.csv                   # 120s 1 Hz Omega soak telemetry
+        ├── soak_nginx_pi5.csv                   # 60s 1 Hz Nginx soak telemetry
+        ├── security_gate_pi5.txt                # 33/33 Pi 5 security gate log
+        ├── env_pi5.txt                          # Pi 5 hardware, OS, nginx, binary SHA-256s
+        └── SHA256SUMS.txt                       # Repo-root-relative SHA-256 manifest
 ```
 
 ## License
