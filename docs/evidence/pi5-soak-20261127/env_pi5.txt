@@ -1,0 +1,154 @@
+=== TIMESTAMP_UTC ===
+2026-11-27T15:14:42Z
+=== UNAME ===
+Linux hub 7.0.0-1023-raspi #23-Ubuntu SMP PREEMPT_DYNAMIC Sat Oct 31 00:19:11 UTC 2026 aarch64 GNU/Linux
+=== MODEL ===
+Raspberry Pi 5 Model B Rev 1.0
+=== LSCPU ===
+Architecture:                            aarch64
+CPU op-mode(s):                          32-bit, 64-bit
+Byte Order:                              Little Endian
+CPU(s):                                  4
+On-line CPU(s) list:                     0-3
+Vendor ID:                               ARM
+Model name:                              Cortex-A76
+Model:                                   1
+Thread(s) per core:                      1
+Core(s) per cluster:                     4
+Socket(s):                               -
+Cluster(s):                              1
+Stepping:                                r4p1
+Frequency boost:                         disabled
+CPU(s) scaling MHz:                      62%
+CPU max MHz:                             2400.0000
+CPU min MHz:                             1500.0000
+BogoMIPS:                                108.00
+Flags:                                   fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+L1d cache:                               256 KiB (4 instances)
+L1i cache:                               256 KiB (4 instances)
+L2 cache:                                2 MiB (4 instances)
+L3 cache:                                2 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-3
+Vulnerability Gather data sampling:      Not affected
+Vulnerability Ghostwrite:                Not affected
+Vulnerability Indirect target selection: Not affected
+Vulnerability Itlb multihit:             Not affected
+Vulnerability L1tf:                      Not affected
+Vulnerability Mds:                       Not affected
+Vulnerability Meltdown:                  Not affected
+Vulnerability Mmio stale data:           Not affected
+Vulnerability Old microcode:             Not affected
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Not affected
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; CSV2, BHB
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Not affected
+Vulnerability Vmscape:                   Not affected
+=== CPUINFO_FEATURES ===
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+=== FREE ===
+               total        used        free      shared  buff/cache   available
+Mem:           7.7Gi       2.1Gi       703Mi        84Mi       5.5Gi       5.6Gi
+Swap:             0B          0B          0B
+=== SYSCTL ===
+net.core.somaxconn = 4096
+net.ipv4.ip_local_port_range = 32768	60999
+net.ipv4.tcp_tw_reuse = 2
+net.core.netdev_max_backlog = 1000
+=== ULIMIT_DEFAULT ===
+soft=1024 hard=524288
+=== THERMAL_BASELINE ===
+temp_mc=56200
+freq_khz=2300000
+throttled=0x0
+=== NGINX_VERSION ===
+nginx version: nginx/1.28.3 (Ubuntu)
+nginx version: nginx/1.28.3 (Ubuntu)
+built with OpenSSL 3.5.5 27 Jan 2026
+TLS SNI support enabled
+configure arguments: --with-cc-opt='-g -O2 -Werror=implicit-function-declaration -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer -ffile-prefix-map=/build/nginx-ymgpYq/nginx-1.28.3=. -flto=auto -ffat-lto-objects -fstack-protector-strong -fstack-clash-protection -Wformat -Werror=format-security -mbranch-protection=standard -fdebug-prefix-map=/build/nginx-ymgpYq/nginx-1.28.3=/usr/src/nginx-1.28.3-2ubuntu1.14 -fPIC -Wdate-time -D_FORTIFY_SOURCE=3' --with-ld-opt='-Wl,-Bsymbolic-functions -Wl,--package-metadata=%7B%22type%22:%22deb%22%2C%22os%22:%22ubuntu%22%2C%22name%22:%22nginx%22%2C%22version%22:%221.28.3-2ubuntu1.14%22%2C%22architecture%22:%22arm64%22%7D -flto=auto -ffat-lto-objects -Wl,-z,relro -Wl,-z,now -fPIC' --override-system=Linux --override-release=3.16.0 --override-machine=aarch64 --prefix=/usr/share/nginx --conf-path=/etc/nginx/nginx.conf --http-log-path=/var/log/nginx/access.log --error-log-path=stderr --lock-path=/var/lock/nginx.lock --pid-path=/run/nginx.pid --modules-path=/usr/lib/nginx/modules --http-client-body-temp-path=/var/lib/nginx/body --http-fastcgi-temp-path=/var/lib/nginx/fastcgi --http-proxy-temp-path=/var/lib/nginx/proxy --http-scgi-temp-path=/var/lib/nginx/scgi --http-uwsgi-temp-path=/var/lib/nginx/uwsgi --with-compat --with-debug --with-pcre-jit --with-http_ssl_module --with-http_stub_status_module --with-http_realip_module --with-http_auth_request_module --with-http_v2_module --with-http_v3_module --with-http_dav_module --with-http_slice_module --with-threads --build=Ubuntu --with-http_addition_module --with-http_flv_module --with-http_gunzip_module --with-http_gzip_static_module --with-http_mp4_module --with-http_random_index_module --with-http_secure_link_module --with-http_sub_module --with-mail_ssl_module --with-stream_ssl_module --with-stream_ssl_preread_module --with-stream_realip_module --with-http_geoip_module=dynamic --with-http_image_filter_module=dynamic --with-http_perl_module=dynamic --with-http_xslt_module=dynamic --with-mail=dynamic --with-stream=dynamic --with-stream_geoip_module=dynamic
+=== PYTHON_OPENSSL ===
+Python 3.14.4
+OpenSSL 3.5.5 27 Jan 2026
+=== LIVE_SERVICES_BEFORE ===
+ActiveState=active
+ActiveEnterTimestamp=Sat 2026-11-21 06:38:36 UTC
+MainPID=4188533
+ActiveState=active
+ActiveEnterTimestamp=Sun 2026-11-15 00:02:14 UTC
+MainPID=28158
+=== STATIC_FILES ===
+57703 /var/www/interplane.io/index.html
+214733 /var/www/aienos.com/current/index.html
+3656b53a1a16b87d23824b8f0682e3d2adb953f958d63230d5fbd93bda2b1607  /var/www/interplane.io/index.html
+3161cbb2f16425aae1b6e1888b3b8de8f7312cf94a93a6fdc9599ab114a21ede  /var/www/aienos.com/current/index.html
+=== PINNED_OMC_SHA256 ===
+28fca13d44054e26f78c33d1753fd5c005d08e9144d95985c90bd75b60885072  ~/canon/omega-mv/seed/out/omc (Spark AArch64)
+=== STAGED_BINARIES ===
+423224 bin/omega-edge-v3-opt
+337240 bin/omega-edge-v3-rung0
+400580 bin/omega-edge-v3-rung1
+333680 bin/omega-edge-v3-stage3-spark
+32620 bin/omega-httpd
+28188 bin/omega-sni
+25144 bin/omega-sni-rung0
+778 certs/stage3-san.crt
+1ed9ce2d83b61fc1614642e6e3f8c64d7161a534b33d17348b41d507f7bb6e97  bin/omega-edge-v3-opt
+aad4bcc0b448e5baaa52f15324f6886b2716cbc4ba0bf6e184f68636b9a6dad2  bin/omega-edge-v3-rung0
+ef7955e7f28edaa116f88b55417584f7dad0d265911c1aef65066d0b36ee032e  bin/omega-edge-v3-rung1
+c16b42828780c22cb78522a2e399857328944815ed2a79e8a97535e64a5ef8b4  bin/omega-edge-v3-stage3-spark
+6adb830ca239087f0c71dad292b1964ba94c55e63b6210a09868a979e23174d9  bin/omega-httpd
+21532da4389136664b9defd2efc6294b933565926cdcd6878887c5b9edaad47d  bin/omega-sni
+fd16b39eb68269dcb6b25dec8647f26df8257ee1a8293180d05c1a4b428b6699  bin/omega-sni-rung0
+2c51b6c7de19cbd91e3b2d9d772a99208e4c57fa0bfd84c840772ad7bb9cbc2b  certs/stage3-san.crt
+=== STAGED_SHA256SUMS_CHECK ===
+bin/omega-edge-v3-stage3-spark: OK
+bin/omega-edge-v3-rung0: OK
+bin/omega-edge-v3-rung1: OK
+bin/omega-edge-v3-opt: OK
+bin/omega-sni-rung0: OK
+bin/omega-sni: OK
+bin/omega-httpd: OK
+certs/stage3-san.crt: OK
+build_all.sh: OK
+om/chacha_fast.om: OK
+om/ecdsa_sign.om: OK
+om/edge_v3_http.om: OK
+om/edge_v3_http_opt.om: OK
+om/edge_v3_rl.om: OK
+om/edge_v3_vhosts.om: OK
+om/edge_v3_vhosts_opt.om: OK
+om/edge_v3_worker_opt.om: OK
+om/omega_sni.om: OK
+om/omega_sni_opt.om: OK
+om/tls_cipher_r1.om: OK
+om/tls_cipher_r2.om: OK
+om/tls_server_v3.om: OK
+om/tls_server_v3_opt.om: OK
+om/tls_server_v3_r0.om: OK
+=== LIVE_SERVICES_AFTER ===
+ActiveState=active
+ActiveEnterTimestamp=Sat 2026-11-21 06:38:36 UTC
+MainPID=4188533
+ActiveState=active
+ActiveEnterTimestamp=Sun 2026-11-15 00:02:14 UTC
+MainPID=28158
+=== STATIC_FILES_AFTER ===
+57703 /var/www/interplane.io/index.html
+215003 /var/www/aienos.com/current/index.html
+3656b53a1a16b87d23824b8f0682e3d2adb953f958d63230d5fbd93bda2b1607  /var/www/interplane.io/index.html
+bfcdd6d6745cb571cde6d4e6f3bed270ebe646db920db82b9c23c3526328eb99  /var/www/aienos.com/current/index.html
+=== LEFTOVER_SANDBOX_PROCS ===
+ZERO_LEFTOVERS
+=== SANDBOX_PORTS_AFTER ===
+ALL_SANDBOX_PORTS_CLOSED
+=== THERMAL_AFTER ===
+temp_mc=56750
+throttled=0x0
+=== COMPLETED_UTC ===
+2026-11-27T15:46:37Z

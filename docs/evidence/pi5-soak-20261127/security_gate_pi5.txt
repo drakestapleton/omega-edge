@@ -1,0 +1,38 @@
+=== LIVE SERVICES BEFORE ===
+  nginx.service: ActiveState=active ActiveEnterTimestamp=Sat 2026-11-21 06:38:36 UTC MainPID=4188533
+  headscale.service: ActiveState=active ActiveEnterTimestamp=Sun 2026-11-15 00:02:14 UTC MainPID=28158
+[PASS] symlink:/ok.txt: status=200 body_len=13
+[PASS] symlink:/realdir/sub/: status=200 body_len=7
+[PASS] symlink:/leaf_sym.txt: status=403 body_len=14
+[PASS] symlink:/symdir/hostname: status=403 body_len=14
+[PASS] symlink:/symdir/: status=403 body_len=14
+[PASS] symlink:/symdir: status=403 body_len=14
+[PASS] symlink://symdir//hostname: status=403 body_len=14
+[PASS] symlink:/realdir/deep_sym/hostname: status=403 body_len=14
+[PASS] symlink:/idx_sym_dir/: status=403 body_len=14
+[PASS] symlink:/idx_sym_dir: status=403 body_len=14
+[PASS] trap4:long_seg_300: status=403
+[PASS] trap4:deep_70_segs: status=302
+[PASS] trap4:long_uri_1100: status=400
+[PASS] tls12_refused:direct_edge: refused (SSLError: [SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] ssl/tls alert handshake failure (_ssl.c:108)
+[PASS] tls12_refused:chained_sni: refused (SSLError: [SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] ssl/tls alert handshake failure (_ssl.c:108)
+[PASS] unknown_sni:omega_sni: tls_refused (SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.)
+[PASS] unknown_sni:direct_edge: tls_refused (SSLError: [SSL: TLSV1_UNRECOGNIZED_NAME] tlsv1 unrecognized name (_ssl.c:1081))
+[PASS] smuggling:cl_te: status=400
+[PASS] smuggling:te_cl: status=400
+[PASS] smuggling:dup_cl: status=400
+[PASS] smuggling:get_te: status=400
+[PASS] smuggling:dotdot_traversal: status=403
+[PASS] smuggling:missing_host_h11: status=400
+[PASS] smuggling:dup_host_h11: status=400
+[PASS] smuggling:bad_req_line: status=400
+[PASS] parity:interplane.io:TLS_CHACHA20_POLY1305_SHA256: rc=0 bytes=57703/57703 sha=3656b53a1a16b87d
+[PASS] parity:interplane.io:TLS_AES_128_GCM_SHA256: rc=0 bytes=57703/57703 sha=3656b53a1a16b87d
+[PASS] parity:interplane.io:TLS_AES_256_GCM_SHA384: rc=0 bytes=57703/57703 sha=3656b53a1a16b87d
+[PASS] parity:www.aienos.com:TLS_CHACHA20_POLY1305_SHA256: rc=0 bytes=214733/214733 sha=3161cbb2f16425aa
+[PASS] parity:www.aienos.com:TLS_AES_128_GCM_SHA256: rc=0 bytes=214733/214733 sha=3161cbb2f16425aa
+[PASS] parity:www.aienos.com:TLS_AES_256_GCM_SHA384: rc=0 bytes=214733/214733 sha=3161cbb2f16425aa
+[PASS] live_services_untouched: nginx_and_headscale_identical=True
+[PASS] zero_leftover_procs: leftovers=0
+
+SUMMARY: 33/33 PASS

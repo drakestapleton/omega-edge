@@ -1,0 +1,949 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/edge_v3_vhosts.om: Full vhost routing (aienos, apex, interplane, hopbot) + CLI & parent loop.
+
+const MODE_AIENOS ulong 1
+const MODE_APEX ulong 2
+const MODE_INTERPLANE ulong 3
+const MODE_HOPBOT ulong 4
+
+global g_ev_croot uchar 256
+global g_ev_croot_len ulong 2
+
+text ev_t_m_aienos "aienos"
+text ev_t_m_apex "apex"
+text ev_t_m_ip "interplane"
+text ev_t_m_hopbot "hopbot"
+text ev_t_arg_proxy "--proxy"
+text ev_t_arg_noproxy "--no-proxy"
+
+text ev_t_root_aienos "/var/www/aienos.com/current"
+text ev_t_file_a404 "/var/www/aienos.com/current/404.html"
+text ev_t_file_hive_j "/var/www/aienos-hive/live.json"
+text ev_t_file_hive_b "/var/www/aienos-hive/board.html"
+text ev_t_file_now_off "/var/www/aienos-now/offline.html"
+text ev_t_file_si "/var/www/si/si.sh"
+text ev_t_file_repl "/var/www/replicate/replicate.sh"
+text ev_t_file_aprompt "/var/www/replicate/AGENT-PROMPT.md"
+text ev_t_root_code "/var/www/aienos-code"
+text ev_t_root_stats "/var/www/aienos-stats"
+
+text ev_t_root_ip "/var/www/interplane.io"
+text ev_t_root_git "/var/www/interplane-git"
+text ev_t_file_signin "/var/www/bazinga/signin.sh"
+text ev_t_root_hopbot "/var/www/hopbot.org"
+
+text ev_t_orig_www "https://www.aienos.com"
+text ev_t_orig_apex "https://aienos.com"
+text ev_t_app_json "application/json"
+
+text ev_t_p_now "/now"
+text ev_t_p_now_s "/now/"
+text ev_t_p_now_st "/now/stream"
+text ev_t_p_inst "/install.sh"
+text ev_t_p_si "/si"
+text ev_t_p_repl "/replicate"
+text ev_t_p_aprompt "/agent-prompt"
+text ev_t_p_code "/code"
+text ev_t_p_code_s "/code/"
+text ev_t_p_stats "/stats"
+text ev_t_p_stats_s "/stats/"
+text ev_t_p_forge "/forge"
+text ev_t_p_forge_s "/forge/"
+text ev_t_p_hive_j "/hive/live.json"
+text ev_t_p_hive_b "/hive/board/"
+text ev_t_p_aien_api "/aien/api"
+text ev_t_p_aien_api_s "/aien/api/"
+text ev_t_p_allen_api "/allen/api"
+text ev_t_p_allen_api_s "/allen/api/"
+text ev_t_p_agora_api "/agora/api"
+text ev_t_p_agora_api_s "/agora/api/"
+
+text ev_t_a_chat "chat"
+text ev_t_a_infer "infer"
+text ev_t_a_infv "infer-verify"
+text ev_t_a_infi "infer-info"
+text ev_t_a_math "math"
+text ev_t_a_omega "omega"
+text ev_t_a_submit "submit"
+text ev_t_a_intro "introduce"
+text ev_t_a_forget "forget"
+text ev_t_a_forgetme "forget-me"
+text ev_t_a_relay "relay"
+text ev_t_a_handoff "handoff"
+text ev_t_a_say "say"
+text ev_t_a_psum "project-summary"
+text ev_t_a_phandle "projects/handle"
+text ev_t_a_psave "projects/save"
+text ev_t_a_ppub "projects/publish"
+text ev_t_a_pme "projects/me"
+text ev_t_a_gallery "gallery"
+text ev_t_a_trans "transcribe"
+text ev_t_a_pres "presence"
+text ev_t_a_sess "session"
+text ev_t_a_status_s "status/"
+
+text ev_t_ag_chal "challenge"
+text ev_t_ag_hello "hello"
+text ev_t_ag_agent_s "agent/"
+
+text ev_t_r_www_aienos "https://www.aienos.com"
+text ev_t_r_aienos_si "https://www.aienos.com/si"
+text ev_t_r_ip_exp "https://interplane.io/explore"
+text ev_t_r_ip_pre "https://interplane.io/"
+text ev_t_r_hop_pre "https://hopbot.org"
+text ev_t_r_hop_ip "https://interplane.io/drakestapleton/hop"
+text ev_t_h_whop "www.hopbot.org"
+
+text ev_t_p_oc "/omega/compile"
+text ev_t_p_oc_s "/omega/compile/"
+text ev_t_p_st1 "/strand"
+text ev_t_p_st2 "/strand/"
+text ev_t_p_st3 "/strands"
+text ev_t_p_st_s "/strands/"
+text ev_t_p_sc1 "/strand/clip"
+text ev_t_p_sc2 "/strand/clip/"
+text ev_t_p_sc3 "/strands/clip/"
+text ev_t_p_sc_dst "/strands/clip"
+text ev_t_p_signin "/signin.sh"
+text ev_t_p_drake_s "/drakestapleton/"
+text ev_t_p_proj_s "/projects/"
+text ev_t_p_omread "/omega-read/"
+text ev_t_p_info_refs "/info/refs"
+text ev_t_p_git_up "/git-upload-pack"
+text ev_t_p_repo_git "/repo.git/"
+text ev_t_p_dotgit ".git"
+text ev_t_p_arch_s "/archive/"
+text ev_t_p_patches_s "/patches/"
+text ev_t_p_issues_s "/issues/"
+text ev_t_p_patches_new "/patches/new"
+
+text ev_t_usage "usage: omega-edge-v3 <aienos|apex|interplane|hopbot> <port> <cert.pem> <key.pem> [--proxy|--no-proxy]\n"
+text ev_t_err_cert "omega-edge-v3: failed to load cert/key PEM\n"
+text ev_t_err_bind "omega-edge-v3: bind/listen failed\n"
+text ev_t_listen "omega-edge-v3: listening TLS 1.3 mode="
+text ev_t_listen_p " on 127.0.0.1:"
+
+note ---- Helper checks for WAF, hex, URI rewriting ----
+
+fn ev_is_hex_lower c uchar to bool
+  if and ge c 48 le c 57
+    ret true
+  end
+  if and ge c 97 le c 102
+    ret true
+  end
+  ret false
+end
+
+fn ev_allen_xsite_ok to bool
+  ho = get g_ev_rmeta RM_HAS_ORIG
+  hs = get g_ev_rmeta RM_HAS_SFS
+  if and eq ho 0 eq hs 0
+    ret true
+  end
+  if eq ho 0
+    ret false
+  end
+  o0 = get g_ev_rmeta RM_ORIG0
+  ol = get g_ev_rmeta RM_ORIGL
+  if ev_req_ieq o0 ol ev_t_orig_www
+    ret true
+  end
+  if ev_req_ieq o0 ol ev_t_orig_apex
+    ret true
+  end
+  ret false
+end
+
+fn ev_allen_json_ok to bool
+  cl = get g_ev_rmeta RM_CTL
+  if lt cl 16
+    ret false
+  end
+  c0 = get g_ev_rmeta RM_CT0
+  if not ev_req_istarts c0 cl ev_t_app_json
+    ret false
+  end
+  if eq cl 16
+    ret true
+  end
+  ch = get g_ev_req add c0 16
+  if or eq ch 59 or eq ch 32 eq ch 9
+    ret true
+  end
+  ret false
+end
+
+fn ev_set_up_uri_direct to void
+  u0 = get g_ev_rmeta RM_U0
+  u1 = get g_ev_rmeta RM_U1
+  n = sub u1 u0
+  if gt n 1000
+    n = 1000
+  end
+  for i ulong n bound 1000
+    put g_ev_up_uri i get g_ev_req add u0 i
+  end
+  put g_ev_up_ulen 0 n
+end
+
+fn ev_set_up_uri_prefix pre view uchar * s0 ulong s1 ulong to void
+  p = ulong 0
+  for i ulong len pre bound 64
+    put g_ev_up_uri p get pre i
+    p = add p 1
+  end
+  sl = sub s1 s0
+  if gt add p sl 1000
+    sl = sub 1000 p
+  end
+  for i ulong sl bound 1000
+    put g_ev_up_uri p get g_ev_req add s0 i
+    p = add p 1
+  end
+  put g_ev_up_ulen 0 p
+end
+
+fn ev_rl_gate z ulong cz ulong allen_429 ulong to bool
+  if eq get g_ev_bench 0 1
+    ret true
+  end
+  if eq get g_ev_has_proxy 0 0
+    x = ev_send_small ev_t_503 ev_t_b503 0
+    ret false
+  end
+  rfd = ev_rl_query get g_ev_pip_u32 0 z cz
+  if eq rfd -2
+    if eq allen_429 1
+      x = ev_send_429_allen
+    else
+      x = ev_send_small ev_t_429 ev_t_b429 0
+    end
+    ret false
+  end
+  if lt rfd 0
+    x = ev_send_small ev_t_503 ev_t_b503 0
+    ret false
+  end
+  if ne cz RL_CZ_NONE
+    put g_ev_rl_fd 0 int rfd
+  end
+  ret true
+end
+
+fn ev_px_cfg_allen rtmo ulong maxb ulong to void
+  put g_ev_px PX_IP0 100
+  put g_ev_px PX_IP1 64
+  put g_ev_px PX_IP2 0
+  put g_ev_px PX_IP3 2
+  put g_ev_px PX_PORT 18110
+  put g_ev_px PX_H11 1
+  put g_ev_px PX_BUFFERED 0
+  put g_ev_px PX_HPOL HP_AIENOS_API
+  put g_ev_px PX_RTMO rtmo
+  put g_ev_px PX_MAXB maxb
+  put g_ev_px PX_XREAL 1
+  put g_ev_px PX_FBASE 0
+  put g_ev_px PX_HMODE 1
+  put g_ev_px PX_CTMO 3
+end
+
+note ---- Route: /allen/api/* and /aien/api/* ----
+
+fn ev_route_allen_post sub0 ulong zpack ulong maxb ulong rtmo ulong to void
+  zone = and zpack 255
+  cz = and shr zpack 8 255
+  need_json = shr zpack 16
+  if eq get g_ev_has_proxy 0 0
+    x = ev_send_small ev_t_503 ev_t_b503 0
+    ret
+  end
+  if not ev_allen_xsite_ok
+    x = ev_send_small ev_t_403 ev_t_b403 0
+    ret
+  end
+  if eq need_json 1
+    if not ev_allen_json_ok
+      x = ev_send_small ev_t_415 ev_t_b415 0
+      ret
+    end
+  end
+  if ne get g_ev_rmeta RM_METHOD 3
+    x = ev_send_small ev_t_405 ev_t_b405 0
+    ret
+  end
+  if not ev_rl_gate zone cz 1
+    ret
+  end
+  ev_set_up_uri_prefix ev_t_p_allen_api_s sub0 get g_ev_rmeta RM_U1
+  ev_px_cfg_allen rtmo maxb
+  rc = ev_px_execute
+  if eq rc 502
+    x = ev_send_small ev_t_502 ev_t_b502 0
+  end
+end
+
+fn ev_route_allen_get sub0 ulong zone ulong cz ulong rtmo ulong to void
+  if eq get g_ev_has_proxy 0 0
+    x = ev_send_small ev_t_503 ev_t_b503 0
+    ret
+  end
+  if ne get g_ev_rmeta RM_METHOD 1
+    x = ev_send_small ev_t_405 ev_t_b405 1
+    ret
+  end
+  if not ev_rl_gate zone cz 1
+    ret
+  end
+  ev_set_up_uri_prefix ev_t_p_allen_api_s sub0 get g_ev_rmeta RM_U1
+  ev_px_cfg_allen rtmo 1024
+  rc = ev_px_execute
+  if eq rc 502
+    x = ev_send_small ev_t_502 ev_t_b502 0
+  end
+end
+
+fn ev_allen_is_submit300 sub0 ulong subl ulong to bool
+  if ev_req_eq sub0 subl ev_t_a_submit
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_intro
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_forget
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_forgetme
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_phandle
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_psave
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_ppub
+    ret true
+  end
+  ret false
+end
+
+fn ev_allen_is_submit72 sub0 ulong subl ulong to bool
+  if ev_req_eq sub0 subl ev_t_a_relay
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_handoff
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_say
+    ret true
+  end
+  if ev_req_eq sub0 subl ev_t_a_psum
+    ret true
+  end
+  ret false
+end
+
+fn ev_route_allen_api sub0 ulong subl ulong to void
+  if ev_req_eq sub0 subl ev_t_a_chat
+    ev_route_allen_post sub0 or or RL_Z_ALLEN_CHAT shl RL_CZ_ALLEN 8 shl ulong 1 16 73728 180
+    ret
+  end
+  if ev_req_eq sub0 subl ev_t_a_pres
+    ev_route_allen_get sub0 RL_Z_ALLEN_API RL_CZ_NONE 10
+    ret
+  end
+  if ev_req_eq sub0 subl ev_t_a_sess
+    ev_route_allen_get sub0 RL_Z_ALLEN_SESS RL_CZ_ALLEN 3600
+    ret
+  end
+  if ev_req_eq sub0 subl ev_t_a_infer
+    ev_route_allen_post sub0 or or RL_Z_ALLEN_INFER shl RL_CZ_ALLEN 8 shl ulong 1 16 73728 120
+    ret
+  end
+  if ev_req_eq sub0 subl ev_t_a_infv
+    ev_route_allen_post sub0 or or RL_Z_ALLEN_SESS shl RL_CZ_NONE 8 shl ulong 1 16 65536 10
+    ret
+  end
+  if or ev_req_eq sub0 subl ev_t_a_infi or ev_req_eq sub0 subl ev_t_a_pme ev_req_eq sub0 subl ev_t_a_gallery
+    ev_route_allen_get sub0 RL_Z_ALLEN_API RL_CZ_NONE 10
+    ret
+  end
+  if ev_req_eq sub0 subl ev_t_a_math
+    ev_route_allen_post sub0 or or RL_Z_ALLEN_OMEGA shl RL_CZ_ALLEN 8 shl ulong 1 16 16384 30
+    ret
+  end
+  if ev_req_eq sub0 subl ev_t_a_omega
+    ev_route_allen_post sub0 or or RL_Z_ALLEN_OMEGA shl RL_CZ_ALLEN 8 shl ulong 1 16 24576 30
+    ret
+  end
+  if ev_allen_is_submit300 sub0 subl
+    ev_route_allen_post sub0 or or RL_Z_ALLEN_SUBMIT shl RL_CZ_ALLEN 8 shl ulong 1 16 307200 15
+    ret
+  end
+  if ev_allen_is_submit72 sub0 subl
+    ev_route_allen_post sub0 or or RL_Z_ALLEN_SUBMIT shl RL_CZ_ALLEN 8 shl ulong 1 16 73728 15
+    ret
+  end
+  if ev_req_eq sub0 subl ev_t_a_trans
+    ev_route_allen_post sub0 or or RL_Z_ALLEN_VOICE shl RL_CZ_ALLEN 8 shl ulong 0 16 1048576 30
+    ret
+  end
+  if and eq subl 27 ev_req_starts sub0 subl ev_t_a_status_s
+    ok = true
+    for i ulong 20
+      if not ev_is_hex_lower get g_ev_req add add sub0 7 i
+        ok = false
+      end
+    end
+    if ok
+      ev_route_allen_get sub0 RL_Z_ALLEN_API RL_CZ_NONE 10
+      ret
+    end
+  end
+  x = ev_send_small ev_t_404 ev_t_b404 0
+end
+
+note ---- Route: /agora/api/* ----
+
+fn ev_route_agora_api sub0 ulong subl ulong to void
+  if eq get g_ev_has_proxy 0 0
+    x = ev_send_small ev_t_503 ev_t_b503 0
+    ret
+  end
+  mc = get g_ev_rmeta RM_METHOD
+  ok = false
+  if ev_req_eq sub0 subl ev_t_ag_chal
+    if ne mc 1
+      x = ev_send_small ev_t_405 ev_t_b405 1
+      ret
+    end
+    ok = true
+  else
+    if ev_req_eq sub0 subl ev_t_ag_hello
+      if ne mc 3
+        x = ev_send_small ev_t_405 ev_t_b405 0
+        ret
+      end
+      ok = true
+    else
+      if and eq subl 22 ev_req_starts sub0 subl ev_t_ag_agent_s
+        hok = true
+        for i ulong 16
+          if not ev_is_hex_lower get g_ev_req add add sub0 6 i
+            hok = false
+          end
+        end
+        if hok
+          if ne mc 1
+            x = ev_send_small ev_t_405 ev_t_b405 1
+            ret
+          end
+          ok = true
+        end
+      end
+    end
+  end
+  if not ok
+    x = ev_send_small ev_t_404 ev_t_b404 0
+    ret
+  end
+  if not ev_rl_gate RL_Z_AGORA RL_CZ_NONE 0
+    ret
+  end
+  ev_set_up_uri_direct
+  put g_ev_px PX_IP0 100
+  put g_ev_px PX_IP1 64
+  put g_ev_px PX_IP2 0
+  put g_ev_px PX_IP3 2
+  put g_ev_px PX_PORT 18132
+  put g_ev_px PX_H11 1
+  put g_ev_px PX_BUFFERED 0
+  put g_ev_px PX_HPOL HP_AGORA
+  put g_ev_px PX_RTMO 10
+  put g_ev_px PX_MAXB 16384
+  put g_ev_px PX_XREAL 1
+  put g_ev_px PX_FBASE 0
+  put g_ev_px PX_HMODE 3
+  put g_ev_px PX_CTMO 3
+  rc = ev_px_execute
+  if eq rc 502
+    x = ev_send_small ev_t_502 ev_t_b502 0
+  end
+end
+
+note ---- Route: www.aienos.com (MODE_AIENOS) ----
+
+fn ev_route_aienos_now u0 ulong q1 ulong to void
+  plen = sub q1 u0
+  is_st = ev_req_eq u0 plen ev_t_p_now_st
+  if is_st
+    if not ev_rl_gate RL_Z_NONE RL_CZ_NOW 0
+      ret
+    end
+  end
+  ev_set_up_uri_direct
+  put g_ev_px PX_IP0 127
+  put g_ev_px PX_IP1 0
+  put g_ev_px PX_IP2 0
+  put g_ev_px PX_IP3 1
+  put g_ev_px PX_PORT 4748
+  put g_ev_px PX_H11 1
+  put g_ev_px PX_BUFFERED 0
+  put g_ev_px PX_HPOL HP_AIENOS_NOW
+  put g_ev_px PX_RTMO 3600
+  put g_ev_px PX_MAXB 1024
+  put g_ev_px PX_XREAL 0
+  put g_ev_px PX_FBASE 0
+  put g_ev_px PX_HMODE 3
+  put g_ev_px PX_CTMO 3
+  rc = ev_px_execute
+  if eq rc 502
+    if ne ev_serve_exact_file ev_t_file_now_off ev_t_503 SP_AIENOS_PLAIN 3 0
+      x = ev_send_small ev_t_503 ev_t_b503 0
+    end
+  end
+end
+
+fn ev_route_aienos_forge u0 ulong q1 ulong u1 ulong to void
+  mc = get g_ev_rmeta RM_METHOD
+  is_gh = or eq mc 1 eq mc 2
+  plen = sub q1 u0
+  if or eq plen 6 eq plen 7
+    if is_gh
+      x = ev_send_redir_txt ev_t_301 ev_t_r_ip_exp SP_AIENOS
+    else
+      x = ev_send_redir_txt ev_t_308 ev_t_r_ip_exp SP_AIENOS
+    end
+    ret
+  end
+  if is_gh
+    x = ev_send_redir_prefix 301 ev_t_r_ip_pre add u0 7 u1 SP_AIENOS
+  else
+    x = ev_send_redir_prefix 308 ev_t_r_ip_pre add u0 7 u1 SP_AIENOS
+  end
+end
+
+fn ev_serve_vhost_static def_root view uchar * u0 ulong q1 ulong pol ulong do_md ulong to ulong
+  loc = new uchar 256 0
+  cl = get g_ev_croot_len 0
+  if gt cl 0
+    for i ulong cl bound 256
+      put loc i get g_ev_croot i
+    end
+    ret ev_serve_static_root part loc 0 cl u0 q1 pol do_md
+  end
+  ret ev_serve_static_root def_root u0 q1 pol do_md
+end
+
+fn ev_route_aienos to void
+  u0 = get g_ev_rmeta RM_U0
+  q1 = get g_ev_rmeta RM_Q1
+  u1 = get g_ev_rmeta RM_U1
+  plen = sub q1 u0
+  mc = get g_ev_rmeta RM_METHOD
+  if ev_req_starts u0 plen ev_t_p_aien_api_s
+    ev_route_allen_api add u0 10 sub plen 10
+    ret
+  end
+  if ev_req_starts u0 plen ev_t_p_allen_api_s
+    ev_route_allen_api add u0 11 sub plen 11
+    ret
+  end
+  if or ev_req_eq u0 plen ev_t_p_aien_api or ev_req_eq u0 plen ev_t_p_allen_api ev_req_eq u0 plen ev_t_p_agora_api
+    x = ev_send_small ev_t_404 ev_t_b404 0
+    ret
+  end
+  if ev_req_starts u0 plen ev_t_p_agora_api_s
+    ev_route_agora_api add u0 11 sub plen 11
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_now
+    x = ev_send_redir_txt ev_t_301 ev_t_p_now_s SP_AIENOS
+    ret
+  end
+  if ev_req_starts u0 plen ev_t_p_now_s
+    ev_route_aienos_now u0 q1
+    ret
+  end
+  if or ev_req_eq u0 plen ev_t_p_forge ev_req_starts u0 plen ev_t_p_forge_s
+    ev_route_aienos_forge u0 q1 u1
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_inst
+    x = ev_send_redir_txt ev_t_301 ev_t_r_aienos_si SP_AIENOS
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_code
+    x = ev_send_redir_txt ev_t_301 ev_t_p_code_s SP_AIENOS
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_stats
+    x = ev_send_redir_txt ev_t_301 ev_t_p_stats_s SP_AIENOS
+    ret
+  end
+  if and ne mc 1 ne mc 2
+    x = ev_send_small ev_t_405 ev_t_b405 1
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_hive_j
+    if eq ev_serve_exact_file ev_t_file_hive_j ev_t_200 SP_HIVE_JSON 2 1
+      x = ev_send_small ev_t_404 ev_t_b404 0
+    end
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_hive_b
+    if eq ev_serve_exact_file ev_t_file_hive_b ev_t_200 SP_HIVE_BOARD 3 1
+      x = ev_send_small ev_t_404 ev_t_b404 0
+    end
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_si
+    if eq ev_serve_exact_file ev_t_file_si ev_t_200 SP_AIENOS_PLAIN 1 1
+      x = ev_send_small ev_t_404 ev_t_b404 0
+    end
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_repl
+    if eq ev_serve_exact_file ev_t_file_repl ev_t_200 SP_AIENOS_PLAIN 1 1
+      x = ev_send_small ev_t_404 ev_t_b404 0
+    end
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_aprompt
+    if eq ev_serve_exact_file ev_t_file_aprompt ev_t_200 SP_AIENOS_PLAIN 1 1
+      x = ev_send_small ev_t_404 ev_t_b404 0
+    end
+    ret
+  end
+  if ev_req_starts u0 plen ev_t_p_code_s
+    sr = ev_serve_static_root ev_t_root_code add u0 5 q1 SP_AIENOS 0
+    if eq sr 1
+      if ne ev_serve_exact_file ev_t_file_a404 ev_t_404 SP_AIENOS 3 0
+        x = ev_send_small ev_t_404 ev_t_b404 0
+      end
+    end
+    ret
+  end
+  if ev_req_starts u0 plen ev_t_p_stats_s
+    sr = ev_serve_static_root ev_t_root_stats add u0 6 q1 SP_AIENOS 0
+    if eq sr 1
+      if ne ev_serve_exact_file ev_t_file_a404 ev_t_404 SP_AIENOS 3 0
+        x = ev_send_small ev_t_404 ev_t_b404 0
+      end
+    end
+    ret
+  end
+  sr = ev_serve_vhost_static ev_t_root_aienos u0 q1 SP_AIENOS 1
+  if eq sr 1
+    if ne ev_serve_exact_file ev_t_file_a404 ev_t_404 SP_AIENOS 3 0
+      x = ev_send_small ev_t_404 ev_t_b404 0
+    end
+  end
+end
+
+note ---- Route: aienos.com apex (MODE_APEX) ----
+
+fn ev_route_apex to void
+  u0 = get g_ev_rmeta RM_U0
+  u1 = get g_ev_rmeta RM_U1
+  x = ev_send_redir_prefix 301 ev_t_r_www_aienos u0 u1 SP_APEX
+end
+
+note ---- Route: interplane.io (MODE_INTERPLANE) ----
+
+fn ev_is_alnum c uchar to bool
+  if and ge c 65 le c 90
+    ret true
+  end
+  if and ge c 97 le c 122
+    ret true
+  end
+  if and ge c 48 le c 57
+    ret true
+  end
+  ret false
+end
+
+fn ev_is_reponame o ulong n ulong to bool
+  if or eq n 0 gt n 120
+    ret false
+  end
+  if not ev_is_alnum get g_ev_req o
+    ret false
+  end
+  for i ulong n bound 128
+    c = get g_ev_req add o i
+    if not ev_is_alnum c
+      if and ne c 46 and ne c 95 ne c 45
+        ret false
+      end
+    end
+  end
+  ret true
+end
+
+fn ev_build_omread_uri r0 ulong rlen ulong op0 ulong op_end ulong to void
+  p = ulong 0
+  for i ulong len ev_t_p_omread bound 32
+    put g_ev_up_uri p get ev_t_p_omread i
+    p = add p 1
+  end
+  for i ulong rlen bound 128
+    put g_ev_up_uri p get g_ev_req add r0 i
+    p = add p 1
+  end
+  put g_ev_up_uri p 47
+  p = add p 1
+  opl = sub op_end op0
+  if gt add p opl 1000
+    opl = sub 1000 p
+  end
+  for i ulong opl bound 768
+    put g_ev_up_uri p get g_ev_req add op0 i
+    p = add p 1
+  end
+  put g_ev_up_ulen 0 p
+end
+
+fn ev_git_proxy_exec r0 ulong rn_len ulong op0 ulong u1 ulong maxb ulong to void
+  if not ev_rl_gate RL_Z_NONE RL_CZ_FORGE_GIT 0
+    ret
+  end
+  ev_build_omread_uri r0 rn_len op0 u1
+  put g_ev_px PX_IP0 127
+  put g_ev_px PX_IP1 0
+  put g_ev_px PX_IP2 0
+  put g_ev_px PX_IP3 1
+  put g_ev_px PX_PORT 17941
+  put g_ev_px PX_H11 0
+  put g_ev_px PX_BUFFERED 0
+  put g_ev_px PX_HPOL HP_GIT
+  put g_ev_px PX_RTMO 300
+  put g_ev_px PX_MAXB maxb
+  put g_ev_px PX_XREAL 0
+  put g_ev_px PX_FBASE 0
+  put g_ev_px PX_HMODE 4
+  put g_ev_px PX_CTMO 5
+  if eq ev_px_execute 502
+    x = ev_send_small ev_t_502 ev_t_b502 0
+  end
+end
+
+fn ev_find_slash p0 ulong q1 ulong to ulong
+  sl = p0
+  while lt sl q1 bound 160
+    if ge sub sl p0 150
+      ret q1
+    end
+    if eq get g_ev_req sl 47
+      ret sl
+    end
+    sl = add sl 1
+  end
+  ret q1
+end
+
+fn ev_try_git_drake u0 ulong q1 ulong u1 ulong to bool
+  r0 = add u0 16
+  sl = ev_find_slash r0 q1
+  rlen = sub sl r0
+  if or eq sl q1 eq add sl 1 q1
+    if and gt rlen 4 ev_req_eq sub sl 4 4 ev_t_p_dotgit
+      if ev_is_reponame r0 sub rlen 4
+        x = ev_send_redir_prefix 302 part ev_t_p_drake_s 0 16 r0 add r0 sub rlen 4 SP_IP_STATIC
+        ret true
+      end
+    end
+    ret false
+  end
+  rn_len = rlen
+  if and gt rn_len 4 ev_req_eq sub sl 4 4 ev_t_p_dotgit
+    rn_len = sub rn_len 4
+  end
+  if not ev_is_reponame r0 rn_len
+    ret false
+  end
+  rest_len = sub q1 sl
+  if or ev_req_eq sl rest_len ev_t_p_info_refs ev_req_eq sl rest_len ev_t_p_git_up
+    ev_git_proxy_exec r0 rn_len add sl 1 u1 67108864
+    ret true
+  end
+  if ev_req_starts sl rest_len ev_t_p_arch_s
+    ev_git_proxy_exec r0 rn_len add sl 1 u1 1024
+    ret true
+  end
+  ret false
+end
+
+fn ev_try_git_proj u0 ulong q1 ulong u1 ulong to bool
+  r0 = add u0 10
+  sl = ev_find_slash r0 q1
+  rn_len = sub sl r0
+  if or ge sl q1 not ev_is_reponame r0 rn_len
+    ret false
+  end
+  if not ev_req_starts sl sub q1 sl ev_t_p_repo_git
+    ret false
+  end
+  op0 = add sl 9
+  opl = sub q1 op0
+  if or ev_req_eq op0 opl ev_t_p_info_refs ev_req_eq op0 opl ev_t_p_git_up
+    ev_git_proxy_exec r0 rn_len add op0 1 u1 67108864
+    ret true
+  end
+  ret false
+end
+
+fn ev_try_bazinga_git u0 ulong q1 ulong u1 ulong to bool
+  plen = sub q1 u0
+  if ev_req_starts u0 plen ev_t_p_drake_s
+    ret ev_try_git_drake u0 q1 u1
+  end
+  if ev_req_starts u0 plen ev_t_p_proj_s
+    ret ev_try_git_proj u0 q1 u1
+  end
+  ret false
+end
+
+fn ev_ip_l1057_long_seg u0 ulong q1 ulong to bool
+  i = u0
+  while lt add i 8 q1 bound 768
+    is_p = ev_req_starts i sub q1 i ev_t_p_patches_s
+    is_i = ev_req_starts i sub q1 i ev_t_p_issues_s
+    if or is_p is_i
+      s0 = add i 9
+      if is_i
+        s0 = add i 8
+      end
+      s1 = s0
+      while lt s1 q1 bound 768
+        if eq get g_ev_req s1 47
+          break
+        end
+        s1 = add s1 1
+      end
+      if gt sub s1 s0 128
+        ret true
+      end
+    end
+    i = add i 1
+  end
+  ret false
+end
+
+fn ev_route_interplane_proxy port ulong hpol ulong maxb ulong rtmo ulong buf_mode ulong to void
+  mc = get g_ev_rmeta RM_METHOD
+  if and ne mc 1 and ne mc 2 ne mc 3
+    x = ev_send_small ev_t_405 ev_t_b405 2
+    ret
+  end
+  if eq mc 3
+    if not ev_rl_gate RL_Z_FORGE_POST RL_CZ_NONE 0
+      ret
+    end
+  end
+  ev_set_up_uri_direct
+  put g_ev_px PX_IP0 127
+  put g_ev_px PX_IP1 0
+  put g_ev_px PX_IP2 0
+  put g_ev_px PX_IP3 1
+  put g_ev_px PX_PORT port
+  put g_ev_px PX_H11 0
+  put g_ev_px PX_BUFFERED buf_mode
+  put g_ev_px PX_HPOL hpol
+  put g_ev_px PX_RTMO rtmo
+  put g_ev_px PX_MAXB maxb
+  if eq buf_mode 1
+    put g_ev_px PX_XREAL 1
+    put g_ev_px PX_FBASE 1
+    put g_ev_px PX_HMODE 2
+  else
+    put g_ev_px PX_XREAL 0
+    put g_ev_px PX_FBASE 0
+    put g_ev_px PX_HMODE 2
+  end
+  put g_ev_px PX_CTMO 5
+  rc = ev_px_execute
+  if eq rc 502
+    x = ev_send_small ev_t_502 ev_t_b502 0
+  end
+end
+
+fn ev_route_interplane to void
+  u0 = get g_ev_rmeta RM_U0
+  q1 = get g_ev_rmeta RM_Q1
+  u1 = get g_ev_rmeta RM_U1
+  plen = sub q1 u0
+  if ev_req_eq u0 plen ev_t_p_oc
+    x = ev_send_redir_txt ev_t_301 ev_t_p_oc_s SP_IP_STATIC
+    ret
+  end
+  if or ev_req_eq u0 plen ev_t_p_st1 or ev_req_eq u0 plen ev_t_p_st2 ev_req_eq u0 plen ev_t_p_st3
+    x = ev_send_redir_txt ev_t_301 ev_t_p_st_s SP_IP_STATIC
+    ret
+  end
+  if or ev_req_eq u0 plen ev_t_p_sc1 or ev_req_eq u0 plen ev_t_p_sc2 ev_req_eq u0 plen ev_t_p_sc3
+    x = ev_send_redir_txt ev_t_301 ev_t_p_sc_dst SP_IP_STATIC
+    ret
+  end
+  if ev_req_eq u0 plen ev_t_p_signin
+    if eq ev_serve_exact_file ev_t_file_signin ev_t_200 SP_AIENOS_PLAIN 1 1
+      x = ev_send_small ev_t_404 ev_t_b404 0
+    end
+    ret
+  end
+  if ev_req_starts u0 plen ev_t_p_oc_s
+    ev_route_interplane_proxy 18490 HP_PLAYGROUND 32768 10 0
+    ret
+  end
+  if ev_req_starts u0 plen ev_t_p_st_s
+    ev_route_interplane_proxy 18491 HP_STRANDS 135266304 60 0
+    ret
+  end
+  if ev_try_bazinga_git u0 q1 u1
+    ret
+  end
+  if ev_ip_l1057_long_seg u0 q1
+    x = ev_send_small ev_t_404 ev_t_b404 0
+    ret
+  end
+  mc = get g_ev_rmeta RM_METHOD
+  if or eq mc 1 eq mc 2
+    sr = ev_serve_vhost_static ev_t_root_ip u0 q1 SP_IP_STATIC 0
+    if ne sr 1
+      ret
+    end
+  end
+  maxb = ulong 65536
+  if ge plen 12
+    if ev_req_eq sub q1 12 12 ev_t_p_patches_new
+      maxb = 3145728
+    end
+  end
+  ev_route_interplane_proxy 18480 HP_FORGED maxb 60 1
+end
+
+note ---- Route: hopbot.org (MODE_HOPBOT) ----
+
+fn ev_route_hopbot to void
+  h0 = get g_ev_rmeta RM_HOST0
+  hnp = get g_ev_rmeta RM_HOST_NP
+  u0 = get g_ev_rmeta RM_U0
+  q1 = get g_ev_rmeta RM_Q1
+  u1 = get g_ev_rmeta RM_U1
+  if ev_req_ieq h0 hnp ev_t_h_whop
+    x = ev_send_redir_prefix 301 ev_t_r_hop_pre u0 u1 SP_HOPBOT
+    ret
+  end
+  mc = get g_ev_rmeta RM_METHOD
+  if and ne mc 1 ne mc 2
+    x = ev_send_small ev_t_405 ev_t_b405 1
+    ret
+  end
+  sr = ev_serve_vhost_static ev_t_root_hopbot u0 q1 SP_HOPBOT 0
+  if eq sr 1
+    x = ev_send_redir_txt ev_t_302 ev_t_r_hop_ip SP_HOPBOT
+  end
+end
+

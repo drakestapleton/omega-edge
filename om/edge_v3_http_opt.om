@@ -1,0 +1,2715 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/edge_v3_http.om: PROXY v1 parser, hardened HTTP/1.1 parser, O_NOFOLLOW static server,
+note unbuffered SSE reverse proxy, and memfd-buffered forged proxy.
+
+const RM_RLEN ulong 0
+const RM_HEND ulong 1
+const RM_METHOD ulong 2
+const RM_U0 ulong 3
+const RM_U1 ulong 4
+const RM_Q1 ulong 5
+const RM_HOST0 ulong 6
+const RM_HOSTL ulong 7
+const RM_HOST_NP ulong 8
+const RM_ORIG0 ulong 9
+const RM_ORIGL ulong 10
+const RM_HAS_ORIG ulong 11
+const RM_HAS_SFS ulong 12
+const RM_CT0 ulong 13
+const RM_CTL ulong 14
+const RM_ACC0 ulong 15
+const RM_ACCL ulong 16
+const RM_CK0 ulong 17
+const RM_CKL ulong 18
+const RM_REF0 ulong 19
+const RM_REFL ulong 20
+const RM_UA0 ulong 21
+const RM_UAL ulong 22
+const RM_CL ulong 23
+const RM_HAS_CL ulong 24
+const RM_H11 ulong 25
+const RM_KEEP ulong 26
+
+const PX_IP0 ulong 0
+const PX_IP1 ulong 1
+const PX_IP2 ulong 2
+const PX_IP3 ulong 3
+const PX_PORT ulong 4
+const PX_H11 ulong 5
+const PX_BUFFERED ulong 6
+const PX_HPOL ulong 7
+const PX_RTMO ulong 8
+const PX_MAXB ulong 9
+const PX_XREAL ulong 10
+const PX_FBASE ulong 11
+const PX_HMODE ulong 12
+const PX_CTMO ulong 13
+
+const HP_AIENOS_API ulong 1
+const HP_AIENOS_NOW ulong 2
+const HP_STRANDS ulong 3
+const HP_PLAYGROUND ulong 4
+const HP_GIT ulong 5
+const HP_FORGED ulong 6
+const HP_AGORA ulong 7
+
+const SP_AIENOS ulong 1
+const SP_APEX ulong 2
+const SP_IP_STATIC ulong 3
+const SP_HOPBOT ulong 4
+const SP_HIVE_JSON ulong 5
+const SP_HIVE_BOARD ulong 6
+const SP_AIENOS_PLAIN ulong 7
+const SP_GIT_DUMB ulong 8
+
+global g_ev_mode ulong 2
+global g_ev_use_proxy ulong 2
+global g_ev_pip_u32 ulong 2
+global g_ev_pip_str uchar 24
+global g_ev_pip_len ulong 2
+global g_ev_has_proxy ulong 2
+global g_ev_rl_fd int 2
+global g_ev_cfd int 2
+
+global g_ev_req uchar 16384
+global g_ev_rmeta ulong 32
+global g_ev_hdr uchar 8192
+global g_ev_path uchar 1024
+global g_ev_plen ulong 2
+global g_ev_rel uchar 1024
+global g_ev_up_uri uchar 1024
+global g_ev_up_ulen ulong 2
+global g_ev_up_req uchar 8192
+global g_ev_up_rsp uchar 16384
+global g_ev_io uchar 16384
+global g_ev_px ulong 16
+global g_ev_sa uchar 16
+global g_ev_one uchar 4
+global g_ev_pfd uchar 32
+
+const SC_MAX ulong 32
+const SC_SLAB_CAP ulong 4194304
+const SC_MAX_FILE ulong 524288
+const SC_TTL_NS long 5000000000
+
+global g_ev_async_mode ulong 2
+global g_ev_want_proxy ulong 2
+global g_ev_use_cache ulong 2
+global g_ev_bench ulong 2
+global g_ev_now_ns long 2
+
+global g_ev_resp_kind ulong 2
+global g_ev_resp_hlen ulong 2
+global g_ev_resp_blen ulong 2
+global g_ev_resp_keep ulong 2
+global g_ev_resp_sfd int 2
+global g_ev_resp_slab_off ulong 2
+global g_ev_resp_small uchar 512
+
+global g_sc_slab uchar 4194304
+global g_sc_valid ulong 32
+global g_sc_off ulong 32
+global g_sc_len ulong 32
+global g_sc_ts long 32
+global g_sc_rlen ulong 32
+global g_sc_root uchar 8192
+global g_sc_plen ulong 32
+global g_sc_path uchar 32768
+global g_sc_pos ulong 2
+global g_sc_next ulong 2
+
+text ev_t_conn_ka "Connection: keep-alive"
+text ev_t_ka_hdr "Keep-Alive: timeout=15, max=10000"
+text ev_t_v_close "close"
+text ev_t_v_ka "keep-alive"
+
+text ev_t_200 "HTTP/1.1 200 OK"
+text ev_t_301 "HTTP/1.1 301 Moved Permanently"
+text ev_t_302 "HTTP/1.1 302 Found"
+text ev_t_308 "HTTP/1.1 308 Permanent Redirect"
+text ev_t_400 "HTTP/1.1 400 Bad Request"
+text ev_t_403 "HTTP/1.1 403 Forbidden"
+text ev_t_404 "HTTP/1.1 404 Not Found"
+text ev_t_405 "HTTP/1.1 405 Method Not Allowed"
+text ev_t_413 "HTTP/1.1 413 Payload Too Large"
+text ev_t_415 "HTTP/1.1 415 Unsupported Media Type"
+text ev_t_429 "HTTP/1.1 429 Too Many Requests"
+text ev_t_502 "HTTP/1.1 502 Bad Gateway"
+text ev_t_503 "HTTP/1.1 503 Service Unavailable"
+
+text ev_t_srv "Server: omega-edge-v3"
+text ev_t_hsts_sub "Strict-Transport-Security: max-age=31536000; includeSubDomains"
+text ev_t_hsts_plain "Strict-Transport-Security: max-age=31536000"
+text ev_t_nosniff "X-Content-Type-Options: nosniff"
+text ev_t_ref_strict "Referrer-Policy: strict-origin-when-cross-origin"
+text ev_t_ref_none "Referrer-Policy: no-referrer"
+text ev_t_ref_same "Referrer-Policy: same-origin"
+text ev_t_xfo_deny "X-Frame-Options: DENY"
+text ev_t_vary_acc "Vary: Accept"
+text ev_t_cc_nocache "Cache-Control: no-cache"
+text ev_t_cc_nostore "Cache-Control: no-store"
+text ev_t_cc_nostore0 "Cache-Control: no-store, max-age=0"
+text ev_t_cc_asset "Cache-Control: public, max-age=600"
+text ev_t_cc_stats "Cache-Control: public, max-age=300"
+
+text ev_t_csp_aienos "Content-Security-Policy: frame-ancestors 'none'"
+text ev_t_csp_none "Content-Security-Policy: default-src 'none'; frame-ancestors 'none'"
+text ev_t_csp_hiveb "Content-Security-Policy: default-src 'none'; style-src 'self'; frame-ancestors 'none'; form-action 'none'"
+text ev_t_csp_ip_st "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://dropyoururl.app; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+text ev_t_csp_strands "Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+text ev_t_csp_forged "Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+text ev_t_csp_hopbot "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+text ev_t_csp_nowoff "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+
+text ev_t_ct_html "Content-Type: text/html; charset=utf-8"
+text ev_t_ct_css "Content-Type: text/css; charset=utf-8"
+text ev_t_ct_js "Content-Type: application/javascript; charset=utf-8"
+text ev_t_ct_json "Content-Type: application/json; charset=utf-8"
+text ev_t_ct_md "Content-Type: text/markdown; charset=utf-8"
+text ev_t_ct_txt "Content-Type: text/plain; charset=utf-8"
+text ev_t_ct_xml "Content-Type: application/xml; charset=utf-8"
+text ev_t_ct_png "Content-Type: image/png"
+text ev_t_ct_jpg "Content-Type: image/jpeg"
+text ev_t_ct_webp "Content-Type: image/webp"
+text ev_t_ct_ico "Content-Type: image/x-icon"
+text ev_t_ct_svg "Content-Type: image/svg+xml"
+text ev_t_ct_woff2 "Content-Type: font/woff2"
+text ev_t_ct_mp3 "Content-Type: audio/mpeg"
+text ev_t_ct_wav "Content-Type: audio/wav"
+text ev_t_ct_pdf "Content-Type: application/pdf"
+text ev_t_ct_bin "Content-Type: application/octet-stream"
+
+text ev_t_cl "Content-Length: "
+text ev_t_conn_cl "Connection: close"
+text ev_t_loc "Location: "
+text ev_t_retry20 "Retry-After: 20"
+text ev_t_allow_gh "Allow: GET, HEAD"
+text ev_t_allow_ghp "Allow: GET, HEAD, POST"
+text ev_t_idx "index.html"
+text ev_t_idx_md "index.md"
+text ev_t_mfd_name "ev3spool"
+
+text ev_t_b400 "400 Bad Request\n"
+text ev_t_b403 "403 Forbidden\n"
+text ev_t_b404 "404 Not Found\n"
+text ev_t_b405 "405 Method Not Allowed\n"
+text ev_t_b413 "413 Payload Too Large\n"
+text ev_t_b415 "415 Unsupported Media Type\n"
+text ev_t_b429 "429 Too Many Requests\n"
+text ev_t_b429_json "{\"error\":\"rate\",\"message\":\"You are sending requests quickly. Try again shortly.\",\"retry_after\":20}"
+text ev_t_b502 "502 Bad Gateway\n"
+text ev_t_b503 "503 Service Unavailable\n"
+text ev_t_bredir "Redirecting\n"
+
+text ev_t_proxy_pre "PROXY TCP4 "
+text ev_t_http10 "HTTP/1.0"
+text ev_t_http11 "HTTP/1.1"
+text ev_t_h_te "transfer-encoding"
+text ev_t_h_cl "content-length"
+text ev_t_h_host "host"
+text ev_t_h_orig "origin"
+text ev_t_h_sfs "sec-fetch-site"
+text ev_t_h_ct "content-type"
+text ev_t_h_acc "accept"
+text ev_t_h_ck "cookie"
+text ev_t_h_ref "referer"
+text ev_t_h_ua "user-agent"
+text ev_t_h_conn "connection"
+text ev_t_h_ka "keep-alive"
+text ev_t_h_pconn "proxy-connection"
+text ev_t_h_upg "upgrade"
+text ev_t_h_cc "cache-control"
+text ev_t_h_xcto "x-content-type-options"
+text ev_t_h_hsts "strict-transport-security"
+text ev_t_h_rp "referrer-policy"
+text ev_t_h_xfo "x-frame-options"
+text ev_t_h_csp "content-security-policy"
+text ev_t_h_xpb "x-powered-by"
+
+text ev_t_up_get "GET "
+text ev_t_up_head "HEAD "
+text ev_t_up_post "POST "
+text ev_t_up_h11 " HTTP/1.1\n"
+text ev_t_up_h10 " HTTP/1.0\n"
+text ev_t_up_host_pre "Host: "
+text ev_t_up_host_allen "Host: allen-chat"
+text ev_t_up_host_ip "Host: interplane.io"
+text ev_t_up_host_aienos "Host: www.aienos.com"
+text ev_t_up_host_loc "Host: localhost"
+text ev_t_up_xrip "X-Real-IP: "
+text ev_t_up_xff "X-Forwarded-For: "
+text ev_t_up_xff_emp "X-Forwarded-For: "
+text ev_t_up_xfp "X-Forwarded-Proto: https"
+text ev_t_up_xfh_ip "X-Forwarded-Host: interplane.io"
+text ev_t_up_fbase "X-Forge-Base: /"
+text ev_t_up_acc "Accept: "
+text ev_t_up_ct "Content-Type: "
+text ev_t_up_ck "Cookie: "
+text ev_t_up_orig "Origin: "
+text ev_t_up_ref "Referer: "
+text ev_t_up_ua "User-Agent: "
+
+text ev_t_csp_chk_ns "script-src 'none'"
+text ev_t_csp_chk_sb "sandbox"
+text ev_t_text_md "text/markdown"
+text ev_t_link_pre "Link: <https://www.aienos.com"
+text ev_t_link_suf ">; rel=\"canonical\""
+
+note ---- General string/byte helpers ----
+
+fn ev_lower c uchar to uchar
+  if and ge c 65 le c 90
+    ret add c 32
+  end
+  ret c
+end
+
+fn ev_req_ieq o ulong n ulong t view uchar * to bool
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 512
+    if ne ev_lower get g_ev_req add o i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_req_eq o ulong n ulong t view uchar * to bool
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 512
+    if ne get g_ev_req add o i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_req_starts o ulong n ulong t view uchar * to bool
+  if lt n len t
+    ret false
+  end
+  for i ulong len t bound 256
+    if ne get g_ev_req add o i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_req_istarts o ulong n ulong t view uchar * to bool
+  if lt n len t
+    ret false
+  end
+  for i ulong len t bound 256
+    if ne ev_lower get g_ev_req add o i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_req_contains_ci o ulong n ulong pat view uchar * to bool
+  pl = len pat
+  if or eq pl 0 lt n pl
+    ret false
+  end
+  lim = add sub n pl 1
+  if gt lim 2040
+    lim = 2040
+  end
+  i = ulong 0
+  while lt i lim bound 2048
+    ok = true
+    for j ulong pl bound 64
+      if ne ev_lower get g_ev_req add o add i j get pat j
+        ok = false
+        break
+      end
+    end
+    if ok
+      ret true
+    end
+    i = add i 1
+  end
+  ret false
+end
+
+fn ev_rsp_ieq o ulong n ulong t view uchar * to bool
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 128
+    if ne ev_lower get g_ev_up_rsp add o i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_rsp_contains_ci o ulong n ulong pat view uchar * to bool
+  pl = len pat
+  if or eq pl 0 lt n pl
+    ret false
+  end
+  lim = add sub n pl 1
+  i = ulong 0
+  while lt i lim bound 2048
+    ok = true
+    for j ulong pl bound 64
+      if ne ev_lower get g_ev_up_rsp add o add i j get pat j
+        ok = false
+        break
+      end
+    end
+    if ok
+      ret true
+    end
+    i = add i 1
+  end
+  ret false
+end
+
+note ---- PROXY protocol v1 strict parser ----
+
+fn ev_parse_ipv4 buf view uchar * p0 ulong p1 ulong out_ip edit ulong 2 to ulong
+  p = p0
+  ip = ulong 0
+  for oct ulong 4
+    if ge p p1
+      ret 0
+    end
+    v = ulong 0
+    nd = ulong 0
+    first = get buf p
+    while lt p p1 bound 4
+      c = get buf p
+      if and ge c 48 le c 57
+        v = add mul v 10 ulong sub c 48
+        nd = add nd 1
+        p = add p 1
+      else
+        break
+      end
+    end
+    if or eq nd 0 gt v 255
+      ret 0
+    end
+    if and gt nd 1 eq first 48
+      ret 0
+    end
+    ip = or shl ip 8 v
+    if lt oct 3
+      if ge p p1
+        ret 0
+      end
+      if ne get buf p 46
+        ret 0
+      end
+      p = add p 1
+    end
+  end
+  if ne p p1
+    ret 0
+  end
+  put out_ip 0 ip
+  ret 1
+end
+
+fn ev_parse_u16_dec buf view uchar * p0 ulong p1 ulong to ulong
+  if or ge p0 p1 gt sub p1 p0 5
+    ret 0
+  end
+  v = ulong 0
+  p = p0
+  while lt p p1 bound 8
+    c = get buf p
+    if or lt c 48 gt c 57
+      ret 0
+    end
+    v = add mul v 10 ulong sub c 48
+    p = add p 1
+  end
+  if gt v 65535
+    ret 0
+  end
+  ret 1
+end
+
+fn ev_find_sp line view uchar * p0 ulong endp ulong to ulong
+  p = p0
+  while lt p endp bound 64
+    if eq get line p 32
+      ret p
+    end
+    p = add p 1
+  end
+  ret endp
+end
+
+fn ev_parse_proxy_line line view uchar * ln ulong to ulong
+  if or lt ln 18 gt ln 108
+    ret 1
+  end
+  if or ne get line sub ln 2 13 ne get line sub ln 1 10
+    ret 1
+  end
+  for i ulong 11
+    if ne get line i get ev_t_proxy_pre i
+      ret 1
+    end
+  end
+  endp = sub ln 2
+  s1 = ev_find_sp line 11 endp
+  if ge s1 endp
+    ret 1
+  end
+  ipout = new ulong 2 0
+  if eq ev_parse_ipv4 line 11 s1 ipout 0
+    ret 1
+  end
+  put g_ev_pip_u32 0 get ipout 0
+  slen = sub s1 11
+  if gt slen 20
+    ret 1
+  end
+  for i ulong slen bound 20
+    put g_ev_pip_str i get line add 11 i
+  end
+  put g_ev_pip_len 0 slen
+  e2 = ev_find_sp line add s1 1 endp
+  if ge e2 endp
+    ret 1
+  end
+  if eq ev_parse_ipv4 line add s1 1 e2 ipout 0
+    ret 1
+  end
+  e3 = ev_find_sp line add e2 1 endp
+  if ge e3 endp
+    ret 1
+  end
+  if eq ev_parse_u16_dec line add e2 1 e3 0
+    ret 1
+  end
+  if eq ev_parse_u16_dec line add e3 1 endp 0
+    ret 1
+  end
+  put g_ev_has_proxy 0 1
+  ret 0
+end
+
+fn ev_read_proxy_v1 fd int to ulong
+  line = new uchar 112 0
+  ch = new uchar 1 0
+  dl = add monons 5000000000
+  n = ulong 0
+  while lt n 108 bound 112
+    k = recv fd ch 0 1 0
+    if eq k 1
+      b = get ch 0
+      put line n b
+      n = add n 1
+      if eq b 10
+        ret ev_parse_proxy_line line n
+      end
+    else
+      if eq k 0
+        ret 1
+      end
+      if or eq k -11 eq k -4
+        now = monons
+        if ge now dl
+          ret 1
+        end
+        w = waitio fd 1 sub dl now
+        if le w 0
+          ret 1
+        end
+      else
+        ret 1
+      end
+    end
+  end
+  ret 1
+end
+
+note ---- Response header builder ----
+
+fn ev_hb_crlf p ulong to ulong
+  if lt add p 1 8192
+    put g_ev_hdr p 13
+    put g_ev_hdr add p 1 10
+    ret add p 2
+  end
+  ret p
+end
+
+fn ev_hb_txt p ulong t view uchar * to ulong
+  n = len t
+  for i ulong n bound 512
+    if lt add p i 8192
+      put g_ev_hdr add p i get t i
+    end
+  end
+  ret add p n
+end
+
+fn ev_hb_ln p ulong t view uchar * to ulong
+  q = ev_hb_txt p t
+  ret ev_hb_crlf q
+end
+
+fn ev_hb_req_slice p ulong o ulong n ulong to ulong
+  for i ulong n bound 1024
+    if lt add p i 8192
+      put g_ev_hdr add p i get g_ev_req add o i
+    end
+  end
+  ret add p n
+end
+
+fn ev_hb_rsp_slice p ulong o ulong n ulong to ulong
+  for i ulong n bound 4096
+    if lt add p i 8192
+      put g_ev_hdr add p i get g_ev_up_rsp add o i
+    end
+  end
+  ret add p n
+end
+
+fn ev_hb_u64 p0 ulong v ulong to ulong
+  d = new uchar 24 0
+  k = ulong 24
+  n = v
+  if eq n 0
+    if lt p0 8192
+      put g_ev_hdr p0 48
+    end
+    ret add p0 1
+  end
+  while gt n 0 bound 24
+    k = sub k 1
+    put d k uchar add 48 rem n 10
+    n = div n 10
+  end
+  p = p0
+  while lt k 24 bound 24
+    if lt p 8192
+      put g_ev_hdr p get d k
+      p = add p 1
+    end
+    k = add k 1
+  end
+  ret p
+end
+
+fn ev_send_hdr n ulong to ulong
+  lim = n
+  if gt lim 8192
+    lim = 8192
+  end
+  loc = new uchar 8192 0
+  for i ulong lim bound 8192
+    put loc i get g_ev_hdr i
+  end
+  ret ts_app_write part loc 0 lim
+end
+
+fn ev_hb_sec_policy p0 ulong pol ulong to ulong
+  p = ev_hb_ln p0 ev_t_srv
+  if eq pol SP_AIENOS
+    p = ev_hb_ln p ev_t_vary_acc
+    p = ev_hb_ln p ev_t_hsts_sub
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_ref_strict
+    p = ev_hb_ln p ev_t_xfo_deny
+    ret ev_hb_ln p ev_t_csp_aienos
+  end
+  if eq pol SP_APEX
+    p = ev_hb_ln p ev_t_hsts_plain
+    ret ev_hb_ln p ev_t_nosniff
+  end
+  if eq pol SP_IP_STATIC
+    p = ev_hb_ln p ev_t_hsts_sub
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_ref_none
+    ret ev_hb_ln p ev_t_csp_ip_st
+  end
+  if eq pol SP_HOPBOT
+    p = ev_hb_ln p ev_t_hsts_plain
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_ref_none
+    p = ev_hb_ln p ev_t_xfo_deny
+    ret ev_hb_ln p ev_t_csp_hopbot
+  end
+  if eq pol SP_HIVE_JSON
+    p = ev_hb_ln p ev_t_cc_nostore0
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_hsts_sub
+    p = ev_hb_ln p ev_t_ref_none
+    ret ev_hb_ln p ev_t_csp_none
+  end
+  if eq pol SP_HIVE_BOARD
+    p = ev_hb_ln p ev_t_cc_nostore0
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_hsts_sub
+    p = ev_hb_ln p ev_t_ref_none
+    ret ev_hb_ln p ev_t_csp_hiveb
+  end
+  if eq pol SP_AIENOS_PLAIN
+    p = ev_hb_ln p ev_t_cc_nocache
+    p = ev_hb_ln p ev_t_nosniff
+    ret ev_hb_ln p ev_t_hsts_sub
+  end
+  p = ev_hb_ln p ev_t_cc_nocache
+  p = ev_hb_ln p ev_t_hsts_sub
+  ret ev_hb_ln p ev_t_nosniff
+end
+
+
+fn ev_should_keep force_close ulong to ulong
+  if eq get g_ev_async_mode 0 0
+    ret 0
+  end
+  if eq force_close 1
+    ret 0
+  end
+  if eq get g_ev_rmeta RM_KEEP 0
+    ret 0
+  end
+  if and eq get g_ev_rmeta RM_HAS_CL 1 gt get g_ev_rmeta RM_CL 0
+    ret 0
+  end
+  ret 1
+end
+
+fn ev_hb_conn_hdr p0 ulong keep ulong to ulong
+  if eq keep 1
+    p = ev_hb_ln p0 ev_t_conn_ka
+    ret ev_hb_ln p ev_t_ka_hdr
+  end
+  ret ev_hb_ln p0 ev_t_conn_cl
+end
+
+fn ev_plan_small hlen ulong body view uchar * keep ulong to ulong
+  put g_ev_resp_kind 0 1
+  put g_ev_resp_hlen 0 hlen
+  put g_ev_resp_keep 0 keep
+  put g_ev_resp_sfd 0 -1
+  if eq get g_ev_rmeta RM_METHOD 2
+    put g_ev_resp_blen 0 0
+    ret 0
+  end
+  bl = len body
+  if gt bl 512
+    bl = 512
+  end
+  for i ulong bl bound 512
+    put g_ev_resp_small i get body i
+  end
+  put g_ev_resp_blen 0 bl
+  ret 0
+end
+
+note ---- Verified O_NOFOLLOW-gated Hot Static Slab Cache ----
+note Entries are ONLY inserted AFTER ev_chdir_root + ev_walk_rel_nofollow + S_IFREG succeeds!
+
+fn sc_flush_all to void
+  for i ulong SC_MAX bound 32
+    put g_sc_valid i 0
+  end
+  put g_sc_pos 0 0
+  put g_sc_next 0 0
+end
+
+fn sc_root_eq idx ulong root view uchar * to bool
+  rl = len root
+  if ne get g_sc_rlen idx rl
+    ret false
+  end
+  base = mul idx 256
+  for i ulong rl bound 256
+    if ne get g_sc_root add base i get root i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn sc_path_eq idx ulong plen ulong to bool
+  if ne get g_sc_plen idx plen
+    ret false
+  end
+  base = mul idx 1024
+  for i ulong plen bound 1024
+    if ne get g_sc_path add base i get g_ev_rel i
+      ret false
+    end
+  end
+  ret true
+end
+
+note Returns cache slot index 0..SC_MAX-1 on fresh hit, or 9999 on miss/expired.
+fn sc_lookup root view uchar * plen ulong now long to ulong
+  if eq get g_ev_use_cache 0 0
+    ret 9999
+  end
+  if or gt len root 256 gt plen 1024
+    ret 9999
+  end
+  for i ulong SC_MAX bound 32
+    if eq get g_sc_valid i 1
+      if lt sub now get g_sc_ts i SC_TTL_NS
+        if and sc_root_eq i root sc_path_eq i plen
+          ret i
+        end
+      else
+        put g_sc_valid i 0
+      end
+    end
+  end
+  ret 9999
+end
+
+fn sc_store_meta idx ulong root view uchar * plen ulong to void
+  rbase = mul idx 256
+  rl = len root
+  for i ulong rl bound 256
+    put g_sc_root add rbase i get root i
+  end
+  put g_sc_rlen idx rl
+  pbase = mul idx 1024
+  for j ulong plen bound 1024
+    put g_sc_path add pbase j get g_ev_rel j
+  end
+  put g_sc_plen idx plen
+end
+
+note Read already-verified regular file fd (size fsz <= SC_MAX_FILE) into g_sc_slab.
+note Returns cache slot index on success, or 9999 on failure (caller falls back to fd stream).
+fn sc_insert fd int fsz ulong root view uchar * plen ulong now long to ulong
+  if or eq get g_ev_use_cache 0 0 gt fsz SC_MAX_FILE
+    ret 9999
+  end
+  if or gt len root 256 gt plen 1024
+    ret 9999
+  end
+  pos = get g_sc_pos 0
+  if gt add pos fsz SC_SLAB_CAP
+    sc_flush_all
+    pos = 0
+  end
+  idx = get g_sc_next 0
+  if ge idx SC_MAX
+    sc_flush_all
+    pos = 0
+    idx = 0
+  end
+  got = ulong 0
+  while lt got fsz bound 256
+    k = read fd g_sc_slab add pos got sub fsz got
+    if le k 0
+      x = fseek fd 0 0
+      ret 9999
+    end
+    got = add got ulong k
+  end
+  put g_sc_pos 0 add pos fsz
+  put g_sc_next 0 add idx 1
+  sc_store_meta idx root plen
+  put g_sc_off idx pos
+  put g_sc_len idx fsz
+  put g_sc_ts idx now
+  put g_sc_valid idx 1
+  ret idx
+end
+
+fn ev_send_small st view uchar * body view uchar * allow_mode ulong to ulong
+  fc = ulong 0
+  if eq get st 9 52
+    if and eq get st 10 48 eq get st 11 48
+      fc = 1
+    end
+    if and eq get st 10 49 eq get st 11 51
+      fc = 1
+    end
+  end
+  keep = ev_should_keep fc
+  p = ev_hb_ln 0 st
+  if eq allow_mode 1
+    p = ev_hb_ln p ev_t_allow_gh
+  else
+    if eq allow_mode 2
+      p = ev_hb_ln p ev_t_allow_ghp
+    end
+  end
+  p = ev_hb_ln p ev_t_srv
+  p = ev_hb_ln p ev_t_hsts_sub
+  p = ev_hb_ln p ev_t_nosniff
+  p = ev_hb_ln p ev_t_ref_none
+  p = ev_hb_ln p ev_t_csp_none
+  p = ev_hb_ln p ev_t_ct_txt
+  p = ev_hb_txt p ev_t_cl
+  p = ev_hb_u64 p len body
+  p = ev_hb_crlf p
+  p = ev_hb_conn_hdr p keep
+  p = ev_hb_crlf p
+  if eq get g_ev_async_mode 0 1
+    ret ev_plan_small p body keep
+  end
+  if ne ev_send_hdr p 0
+    ret 1
+  end
+  if eq get g_ev_rmeta RM_METHOD 2
+    ret 0
+  end
+  ret ts_app_write body
+end
+
+fn ev_send_429_allen to ulong
+  keep = ev_should_keep 0
+  p = ev_hb_ln 0 ev_t_429
+  p = ev_hb_ln p ev_t_srv
+  p = ev_hb_ln p ev_t_retry20
+  p = ev_hb_ln p ev_t_cc_nostore
+  p = ev_hb_ln p ev_t_nosniff
+  p = ev_hb_ln p ev_t_hsts_sub
+  p = ev_hb_ln p ev_t_csp_none
+  p = ev_hb_ln p ev_t_ct_json
+  p = ev_hb_txt p ev_t_cl
+  p = ev_hb_u64 p len ev_t_b429_json
+  p = ev_hb_crlf p
+  p = ev_hb_conn_hdr p keep
+  p = ev_hb_crlf p
+  if eq get g_ev_async_mode 0 1
+    ret ev_plan_small p ev_t_b429_json keep
+  end
+  if ne ev_send_hdr p 0
+    ret 1
+  end
+  if eq get g_ev_rmeta RM_METHOD 2
+    ret 0
+  end
+  ret ts_app_write ev_t_b429_json
+end
+
+fn ev_send_redir_txt st view uchar * loc view uchar * pol ulong to ulong
+  keep = ev_should_keep 0
+  p = ev_hb_ln 0 st
+  p = ev_hb_sec_policy p pol
+  p = ev_hb_txt p ev_t_loc
+  p = ev_hb_ln p loc
+  p = ev_hb_ln p ev_t_ct_txt
+  p = ev_hb_txt p ev_t_cl
+  p = ev_hb_u64 p len ev_t_bredir
+  p = ev_hb_crlf p
+  p = ev_hb_conn_hdr p keep
+  p = ev_hb_crlf p
+  if eq get g_ev_async_mode 0 1
+    ret ev_plan_small p ev_t_bredir keep
+  end
+  if ne ev_send_hdr p 0
+    ret 1
+  end
+  if eq get g_ev_rmeta RM_METHOD 2
+    ret 0
+  end
+  ret ts_app_write ev_t_bredir
+end
+
+fn ev_send_redir_prefix st_code ulong pre view uchar * u0 ulong u1 ulong flags ulong to ulong
+  pol = and flags 255
+  add_sl = shr flags 8
+  p = ulong 0
+  if eq st_code 302
+    p = ev_hb_ln 0 ev_t_302
+  else
+    if eq st_code 308
+      p = ev_hb_ln 0 ev_t_308
+    else
+      p = ev_hb_ln 0 ev_t_301
+    end
+  end
+  p = ev_hb_sec_policy p pol
+  p = ev_hb_txt p ev_t_loc
+  p = ev_hb_txt p pre
+  p = ev_hb_req_slice p u0 sub u1 u0
+  if eq add_sl 1
+    if lt p 8192
+      put g_ev_hdr p 47
+      p = add p 1
+    end
+  end
+  p = ev_hb_crlf p
+  p = ev_hb_ln p ev_t_ct_txt
+  p = ev_hb_txt p ev_t_cl
+  p = ev_hb_u64 p len ev_t_bredir
+  keep = ev_should_keep 0
+  p = ev_hb_crlf p
+  p = ev_hb_conn_hdr p keep
+  p = ev_hb_crlf p
+  if eq get g_ev_async_mode 0 1
+    ret ev_plan_small p ev_t_bredir keep
+  end
+  if ne ev_send_hdr p 0
+    ret 1
+  end
+  if eq get g_ev_rmeta RM_METHOD 2
+    ret 0
+  end
+  ret ts_app_write ev_t_bredir
+end
+
+note ---- Hardened HTTP/1.1 request reader & parser ----
+
+fn ev_find_hdr_end rlen ulong to ulong
+  if lt rlen 4
+    ret 0
+  end
+  lim = sub rlen 3
+  i = ulong 0
+  while lt i lim bound 16384
+    if eq get g_ev_req i 13
+      if eq get g_ev_req add i 1 10
+        if eq get g_ev_req add i 2 13
+          if eq get g_ev_req add i 3 10
+            ret add i 4
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn ev_read_http_hdr to ulong
+  rlen = ulong 0
+  chunk = new uchar 4096 0
+  while lt rlen 16384 bound 64
+    cap = sub 16384 rlen
+    if gt cap 4096
+      cap = 4096
+    end
+    k = ts_app_read chunk cap
+    if le k 0
+      ret 0
+    end
+    uk = ulong k
+    for i ulong uk bound 4096
+      put g_ev_req add rlen i get chunk i
+    end
+    rlen = add rlen uk
+    hend = ev_find_hdr_end rlen
+    if gt hend 0
+      put g_ev_rmeta RM_RLEN rlen
+      put g_ev_rmeta RM_HEND hend
+      ret hend
+    end
+  end
+  ret 16385
+end
+
+fn ev_hex_eq_ci c uchar target uchar to bool
+  ret eq ev_lower c target
+end
+
+fn ev_check_path_safe u0 ulong q1 ulong to ulong
+  plen = sub q1 u0
+  if or eq plen 0 gt plen 768
+    ret 400
+  end
+  if ne get g_ev_req u0 47
+    ret 400
+  end
+  i = u0
+  while lt i q1 bound 1024
+    c = get g_ev_req i
+    if or lt c 33 or gt c 126 eq c 92
+      ret 400
+    end
+    if eq c 46
+      if lt add i 1 q1
+        if eq get g_ev_req add i 1 46
+          ret 403
+        end
+      end
+      if gt i u0
+        if eq get g_ev_req sub i 1 47
+          ret 403
+        end
+      end
+    end
+    if eq c 37
+      if lt add i 2 q1
+        h1 = ev_lower get g_ev_req add i 1
+        h2 = ev_lower get g_ev_req add i 2
+        if and eq h1 48 eq h2 48
+          ret 403
+        end
+        if and eq h1 50 or eq h2 101 eq h2 102
+          ret 403
+        end
+        if and eq h1 53 eq h2 99
+          ret 403
+        end
+      else
+        ret 400
+      end
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn ev_parse_cl_val v0 ulong vlen ulong to ulong
+  if or eq vlen 0 gt vlen 10
+    ret 400
+  end
+  v = ulong 0
+  for i ulong vlen bound 12
+    c = get g_ev_req add v0 i
+    if or lt c 48 gt c 57
+      ret 400
+    end
+    v = add mul v 10 ulong sub c 48
+    if gt v 200000000
+      ret 413
+    end
+  end
+  put g_ev_rmeta RM_CL v
+  put g_ev_rmeta RM_HAS_CL 1
+  ret 0
+end
+
+fn ev_store_host v0 ulong vlen ulong to ulong
+  if gt get g_ev_rmeta RM_HOSTL 0
+    ret 400
+  end
+  if or eq vlen 0 gt vlen 255
+    ret 400
+  end
+  np = vlen
+  for i ulong vlen bound 256
+    c = get g_ev_req add v0 i
+    if or le c 32 or gt c 126 or eq c 47 eq c 92
+      ret 400
+    end
+    if and eq c 58 eq np vlen
+      np = i
+    end
+  end
+  if eq np 0
+    ret 400
+  end
+  put g_ev_rmeta RM_HOST0 v0
+  put g_ev_rmeta RM_HOSTL vlen
+  put g_ev_rmeta RM_HOST_NP np
+  ret 0
+end
+
+fn ev_parse_one_hdr l0 ulong l1 ulong to ulong
+  if eq l0 l1
+    ret 0
+  end
+  c0 = get g_ev_req l0
+  if or eq c0 32 eq c0 9
+    ret 400
+  end
+  col = l0
+  while lt col l1 bound 128
+    if ge sub col l0 120
+      ret 400
+    end
+    c = get g_ev_req col
+    if eq c 58
+      break
+    end
+    if or le c 32 gt c 126
+      ret 400
+    end
+    col = add col 1
+  end
+  if or eq col l0 ge col l1
+    ret 400
+  end
+  nlen = sub col l0
+  v0 = add col 1
+  while lt v0 l1 bound 64
+    if ge sub v0 add col 1 60
+      ret 400
+    end
+    c = get g_ev_req v0
+    if or eq c 32 eq c 9
+      v0 = add v0 1
+    else
+      break
+    end
+  end
+  v1 = l1
+  while gt v1 v0 bound 64
+    if ge sub l1 v1 60
+      ret 400
+    end
+    c = get g_ev_req sub v1 1
+    if or eq c 32 eq c 9
+      v1 = sub v1 1
+    else
+      break
+    end
+  end
+  vlen = sub v1 v0
+  if ev_req_ieq l0 nlen ev_t_h_te
+    ret 400
+  end
+  if ev_req_ieq l0 nlen ev_t_h_cl
+    if eq get g_ev_rmeta RM_HAS_CL 1
+      ret 400
+    end
+    ret ev_parse_cl_val v0 vlen
+  end
+  if ev_req_ieq l0 nlen ev_t_h_host
+    ret ev_store_host v0 vlen
+  end
+  if ev_req_ieq l0 nlen ev_t_h_orig
+    put g_ev_rmeta RM_ORIG0 v0
+    put g_ev_rmeta RM_ORIGL vlen
+    put g_ev_rmeta RM_HAS_ORIG 1
+    ret 0
+  end
+  if ev_req_ieq l0 nlen ev_t_h_sfs
+    put g_ev_rmeta RM_HAS_SFS 1
+    ret 0
+  end
+  if ev_req_ieq l0 nlen ev_t_h_ct
+    put g_ev_rmeta RM_CT0 v0
+    put g_ev_rmeta RM_CTL vlen
+    ret 0
+  end
+  if ev_req_ieq l0 nlen ev_t_h_acc
+    put g_ev_rmeta RM_ACC0 v0
+    put g_ev_rmeta RM_ACCL vlen
+    ret 0
+  end
+  if ev_req_ieq l0 nlen ev_t_h_ck
+    put g_ev_rmeta RM_CK0 v0
+    put g_ev_rmeta RM_CKL vlen
+    ret 0
+  end
+  if ev_req_ieq l0 nlen ev_t_h_ref
+    put g_ev_rmeta RM_REF0 v0
+    put g_ev_rmeta RM_REFL vlen
+    ret 0
+  end
+  if ev_req_ieq l0 nlen ev_t_h_ua
+    put g_ev_rmeta RM_UA0 v0
+    put g_ev_rmeta RM_UAL vlen
+    ret 0
+  end
+  if ev_req_ieq l0 nlen ev_t_h_conn
+    if ev_req_contains_ci v0 vlen ev_t_v_close
+      put g_ev_rmeta RM_KEEP 0
+    else
+      if ev_req_contains_ci v0 vlen ev_t_v_ka
+        put g_ev_rmeta RM_KEEP 1
+      end
+    end
+    ret 0
+  end
+  ret 0
+end
+
+fn ev_parse_method sp1 ulong to ulong
+  if or eq sp1 0 gt sp1 12
+    ret 0
+  end
+  for i ulong sp1 bound 16
+    c = get g_ev_req i
+    if or lt c 65 gt c 90
+      ret 0
+    end
+  end
+  if eq sp1 3
+    if and eq get g_ev_req 0 71 and eq get g_ev_req 1 69 eq get g_ev_req 2 84
+      ret 1
+    end
+  end
+  if eq sp1 4
+    if and eq get g_ev_req 0 72 and eq get g_ev_req 1 69 and eq get g_ev_req 2 65 eq get g_ev_req 3 68
+      ret 2
+    end
+    if and eq get g_ev_req 0 80 and eq get g_ev_req 1 79 and eq get g_ev_req 2 83 eq get g_ev_req 3 84
+      ret 3
+    end
+  end
+  ret 4
+end
+
+fn ev_parse_req_line eol ulong to ulong
+  if lt eol 14
+    ret 400
+  end
+  sp1 = ulong 0
+  while lt sp1 eol bound 16
+    if ge sp1 14
+      ret 400
+    end
+    if eq get g_ev_req sp1 32
+      break
+    end
+    sp1 = add sp1 1
+  end
+  mc = ev_parse_method sp1
+  if eq mc 0
+    ret 400
+  end
+  put g_ev_rmeta RM_METHOD mc
+  u0 = add sp1 1
+  u1 = u0
+  while lt u1 eol bound 1024
+    if ge sub u1 u0 1020
+      ret 400
+    end
+    if eq get g_ev_req u1 32
+      break
+    end
+    u1 = add u1 1
+  end
+  if or le u1 u0 ge add u1 1 eol
+    ret 400
+  end
+  v0 = add u1 1
+  vlen = sub eol v0
+  if eq vlen 8
+    if ev_req_eq v0 8 ev_t_http11
+      put g_ev_rmeta RM_H11 1
+    else
+      if not ev_req_eq v0 8 ev_t_http10
+        ret 400
+      end
+    end
+  else
+    ret 400
+  end
+  q1 = u0
+  while lt q1 u1 bound 1024
+    if eq get g_ev_req q1 63
+      break
+    end
+    q1 = add q1 1
+  end
+  put g_ev_rmeta RM_U0 u0
+  put g_ev_rmeta RM_U1 u1
+  put g_ev_rmeta RM_Q1 q1
+  ret ev_check_path_safe u0 q1
+end
+
+fn ev_parse_request_loaded hend ulong to ulong
+  for i ulong hend bound 16384
+    if eq get g_ev_req i 0
+      x = ev_send_small ev_t_400 ev_t_b400 0
+      ret 1
+    end
+  end
+  eol = ulong 0
+  while lt eol hend bound 2048
+    if ge eol 2040
+      x = ev_send_small ev_t_400 ev_t_b400 0
+      ret 1
+    end
+    if eq get g_ev_req eol 10
+      x = ev_send_small ev_t_400 ev_t_b400 0
+      ret 1
+    end
+    if eq get g_ev_req eol 13
+      break
+    end
+    eol = add eol 1
+  end
+  if or ge add eol 1 hend ne get g_ev_req add eol 1 10
+    x = ev_send_small ev_t_400 ev_t_b400 0
+    ret 1
+  end
+  rc = ev_parse_req_line eol
+  if ne rc 0
+    if eq rc 403
+      x = ev_send_small ev_t_403 ev_t_b403 0
+    else
+      x = ev_send_small ev_t_400 ev_t_b400 0
+    end
+    ret 1
+  end
+  put g_ev_rmeta RM_KEEP get g_ev_rmeta RM_H11
+  pos = add eol 2
+  hlim = sub hend 2
+  hcnt = ulong 0
+  while lt pos hlim bound 256
+    if ge hcnt 250
+      x = ev_send_small ev_t_400 ev_t_b400 0
+      ret 1
+    end
+    hcnt = add hcnt 1
+    leol = pos
+    while lt leol hlim bound 4096
+      if ge sub leol pos 4090
+        x = ev_send_small ev_t_400 ev_t_b400 0
+        ret 1
+      end
+      if eq get g_ev_req leol 10
+        x = ev_send_small ev_t_400 ev_t_b400 0
+        ret 1
+      end
+      if eq get g_ev_req leol 13
+        break
+      end
+      leol = add leol 1
+    end
+    if or ge add leol 1 hend ne get g_ev_req add leol 1 10
+      x = ev_send_small ev_t_400 ev_t_b400 0
+      ret 1
+    end
+    hrc = ev_parse_one_hdr pos leol
+    if ne hrc 0
+      if eq hrc 413
+        x = ev_send_small ev_t_413 ev_t_b413 0
+      else
+        x = ev_send_small ev_t_400 ev_t_b400 0
+      end
+      ret 1
+    end
+    pos = add leol 2
+  end
+  if and eq get g_ev_rmeta RM_H11 1 eq get g_ev_rmeta RM_HOSTL 0
+    x = ev_send_small ev_t_400 ev_t_b400 0
+    ret 1
+  end
+  ret 0
+end
+
+fn ev_parse_request_buf rlen ulong hend ulong to ulong
+  for i ulong 32
+    put g_ev_rmeta i 0
+  end
+  put g_ev_rmeta RM_RLEN rlen
+  put g_ev_rmeta RM_HEND hend
+  ret ev_parse_request_loaded hend
+end
+
+fn ev_parse_request to ulong
+  for i ulong 32
+    put g_ev_rmeta i 0
+  end
+  hend = ev_read_http_hdr
+  if eq hend 0
+    ret 1
+  end
+  if gt hend 16384
+    x = ev_send_small ev_t_400 ev_t_b400 0
+    ret 1
+  end
+  ret ev_parse_request_loaded hend
+end
+
+note ---- MIME detection & O_NOFOLLOW static file serving ----
+
+fn ev_pends plen ulong t view uchar * to bool
+  tl = len t
+  if lt plen tl
+    ret false
+  end
+  base = sub plen tl
+  for i ulong tl bound 16
+    if ne ev_lower get g_ev_path add base i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+text ev_ext_html ".html"
+text ev_ext_css ".css"
+text ev_ext_js ".js"
+text ev_ext_json ".json"
+text ev_ext_md ".md"
+text ev_ext_svg ".svg"
+text ev_ext_png ".png"
+text ev_ext_jpg ".jpg"
+text ev_ext_jpeg ".jpeg"
+text ev_ext_webp ".webp"
+text ev_ext_ico ".ico"
+text ev_ext_xml ".xml"
+text ev_ext_woff2 ".woff2"
+text ev_ext_mp3 ".mp3"
+text ev_ext_wav ".wav"
+text ev_ext_pdf ".pdf"
+text ev_ext_txt ".txt"
+text ev_ext_om ".om"
+text ev_ext_sh ".sh"
+text ev_ext_tsv ".tsv"
+text ev_ext_tex ".tex"
+text ev_ext_log ".log"
+text ev_ext_sha ".sha256"
+
+fn ev_put_mime p ulong plen ulong to ulong
+  if ev_pends plen ev_ext_html
+    ret ev_hb_ln p ev_t_ct_html
+  end
+  if ev_pends plen ev_ext_css
+    ret ev_hb_ln p ev_t_ct_css
+  end
+  if ev_pends plen ev_ext_js
+    ret ev_hb_ln p ev_t_ct_js
+  end
+  if ev_pends plen ev_ext_json
+    ret ev_hb_ln p ev_t_ct_json
+  end
+  if ev_pends plen ev_ext_md
+    ret ev_hb_ln p ev_t_ct_md
+  end
+  if ev_pends plen ev_ext_svg
+    ret ev_hb_ln p ev_t_ct_svg
+  end
+  if ev_pends plen ev_ext_png
+    ret ev_hb_ln p ev_t_ct_png
+  end
+  if ev_pends plen ev_ext_jpg
+    ret ev_hb_ln p ev_t_ct_jpg
+  end
+  if ev_pends plen ev_ext_jpeg
+    ret ev_hb_ln p ev_t_ct_jpg
+  end
+  if ev_pends plen ev_ext_webp
+    ret ev_hb_ln p ev_t_ct_webp
+  end
+  if ev_pends plen ev_ext_ico
+    ret ev_hb_ln p ev_t_ct_ico
+  end
+  if ev_pends plen ev_ext_xml
+    ret ev_hb_ln p ev_t_ct_xml
+  end
+  if ev_pends plen ev_ext_woff2
+    ret ev_hb_ln p ev_t_ct_woff2
+  end
+  if ev_pends plen ev_ext_mp3
+    ret ev_hb_ln p ev_t_ct_mp3
+  end
+  if ev_pends plen ev_ext_wav
+    ret ev_hb_ln p ev_t_ct_wav
+  end
+  if ev_pends plen ev_ext_pdf
+    ret ev_hb_ln p ev_t_ct_pdf
+  end
+  if ev_pends plen ev_ext_txt
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_om
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_sh
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_tsv
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_tex
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_log
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_sha
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  ret ev_hb_ln p ev_t_ct_bin
+end
+
+fn ev_aienos_is_nocache plen ulong to bool
+  if ev_pends plen ev_ext_html
+    ret true
+  end
+  if ev_pends plen ev_ext_md
+    ret true
+  end
+  if ev_pends plen ev_ext_json
+    ret true
+  end
+  if ev_pends plen ev_ext_tsv
+    ret true
+  end
+  if ev_pends plen ev_ext_xml
+    ret true
+  end
+  if ev_pends plen ev_ext_txt
+    ret true
+  end
+  if ev_pends plen ev_ext_om
+    ret true
+  end
+  ret false
+end
+
+fn ev_fstat_kind fd int out_sz edit ulong 2 to ulong
+  sb = new uchar 128 0
+  if ne fstat fd sb 0 128 0
+    ret 0
+  end
+  mode = ulong 0
+  for i ulong 4
+    mode = or mode shl ulong get sb add 16 i mul i 8
+  end
+  fmt = and mode 61440
+  if eq fmt 16384
+    ret 2
+  end
+  if ne fmt 32768
+    ret 0
+  end
+  sz = ulong 0
+  for i ulong 8
+    sz = or sz shl ulong get sb add 48 i mul i 8
+  end
+  put out_sz 0 sz
+  ret 1
+end
+
+fn ev_stream_fd fd int left0 ulong to ulong
+  loc = new uchar 16000 0
+  left = left0
+  while gt left 0 bound 65536
+    want = left
+    if gt want 16000
+      want = 16000
+    end
+    k = read fd g_ev_io 0 want
+    if le k 0
+      ret 2
+    end
+    uk = ulong k
+    for i ulong uk bound 16000
+      put loc i get g_ev_io i
+    end
+    if ne ts_app_write part loc 0 uk 0
+      ret 3
+    end
+    left = sub left uk
+  end
+  ret 0
+end
+
+fn ev_build_static_hdr fsz ulong plen ulong st view uchar * pol_ct ulong keep ulong to ulong
+  pol = and pol_ct 255
+  ct_override = shr pol_ct 8
+  p = ev_hb_ln 0 st
+  if eq pol SP_AIENOS
+    if ev_aienos_is_nocache plen
+      p = ev_hb_ln p ev_t_cc_nocache
+    else
+      p = ev_hb_ln p ev_t_cc_asset
+    end
+  end
+  p = ev_hb_sec_policy p pol
+  if eq ct_override 1
+    p = ev_hb_ln p ev_t_ct_txt
+  else
+    if eq ct_override 2
+      p = ev_hb_ln p ev_t_ct_json
+    else
+      if eq ct_override 3
+        p = ev_hb_ln p ev_t_ct_html
+      else
+        if eq ct_override 4
+          p = ev_hb_ln p ev_t_ct_bin
+        else
+          p = ev_put_mime p plen
+        end
+      end
+    end
+  end
+  p = ev_hb_txt p ev_t_cl
+  p = ev_hb_u64 p fsz
+  p = ev_hb_crlf p
+  p = ev_hb_conn_hdr p keep
+  ret ev_hb_crlf p
+end
+
+fn ev_serve_slab_hit idx ulong plen ulong st view uchar * pol_ct ulong to ulong
+  keep = ev_should_keep 0
+  fsz = get g_sc_len idx
+  p = ev_build_static_hdr fsz plen st pol_ct keep
+  put g_ev_resp_kind 0 3
+  put g_ev_resp_hlen 0 p
+  put g_ev_resp_keep 0 keep
+  put g_ev_resp_sfd 0 -1
+  put g_ev_resp_slab_off 0 get g_sc_off idx
+  if eq get g_ev_rmeta RM_METHOD 2
+    put g_ev_resp_blen 0 0
+  else
+    put g_ev_resp_blen 0 fsz
+  end
+  ret 0
+end
+
+fn ev_serve_open_fd fd int fsz ulong plen ulong st view uchar * pol_ct ulong to ulong
+  keep = ev_should_keep 0
+  p = ev_build_static_hdr fsz plen st pol_ct keep
+  if eq get g_ev_async_mode 0 1
+    put g_ev_resp_kind 0 2
+    put g_ev_resp_hlen 0 p
+    put g_ev_resp_keep 0 keep
+    if eq get g_ev_rmeta RM_METHOD 2
+      x = fclose fd
+      put g_ev_resp_sfd 0 -1
+      put g_ev_resp_blen 0 0
+    else
+      put g_ev_resp_sfd 0 fd
+      put g_ev_resp_blen 0 fsz
+    end
+    ret 0
+  end
+  if ne ev_send_hdr p 0
+    x = fclose fd
+    ret 1
+  end
+  rc = ulong 0
+  if ne get g_ev_rmeta RM_METHOD 2
+    rc = ev_stream_fd fd fsz
+  end
+  x = fclose fd
+  ret rc
+end
+
+fn ev_chdir_dir_prefix fpath view uchar * dlen ulong to bool
+  dirb = new uchar 1000 0
+  for i ulong dlen bound 1000
+    put dirb i get fpath i
+  end
+  dfd = fopen dirb 0 dlen 540672 0
+  if lt dfd 0
+    ret false
+  end
+  cr = fchdir int dfd
+  x = fclose int dfd
+  ret eq cr 0
+end
+
+fn ev_open_exact_root_file fpath view uchar * to long
+  n = len fpath
+  if or lt n 2 gt n 1000
+    ret -2
+  end
+  last_sl = ulong 0
+  for i ulong n bound 1000
+    c = get fpath i
+    put g_ev_path i c
+    if eq c 47
+      last_sl = i
+    end
+  end
+  if or eq last_sl 0 ge add last_sl 1 n
+    ret -2
+  end
+  llen = sub n add last_sl 1
+  if gt llen 255
+    ret -40
+  end
+  if not ev_chdir_dir_prefix fpath last_sl
+    ret -2
+  end
+  leaf = new uchar 256 0
+  for i ulong llen bound 256
+    put leaf i get fpath add add last_sl 1 i
+  end
+  ret fopen leaf 0 llen 559104 0
+end
+
+fn ev_serve_exact_file fpath view uchar * st view uchar * pol ulong ct_override ulong to ulong
+  n = len fpath
+  fd = ev_open_exact_root_file fpath
+  if eq fd -40
+    x = ev_send_small ev_t_403 ev_t_b403 0
+    ret 2
+  end
+  if lt fd 0
+    ret 1
+  end
+  szo = new ulong 2 0
+  if ne ev_fstat_kind int fd szo 1
+    x = fclose int fd
+    ret 1
+  end
+  x = ev_serve_open_fd int fd get szo 0 n st or pol shl ct_override 8
+  ret 0
+end
+
+note Build normalized relative path (no leading/trailing/double slashes) in g_ev_rel and g_ev_path.
+note Returns 9999 on forbidden char (%), 0 on empty/overflow, else length.
+fn ev_build_rel_path u0 ulong q1 ulong tail view uchar * to ulong
+  if or le q1 u0 gt sub q1 u0 768
+    ret 0
+  end
+  tl = len tail
+  p = ulong 0
+  i = u0
+  while lt i q1 bound 768
+    c = get g_ev_req i
+    if eq c 37
+      ret 9999
+    end
+    if eq c 47
+      if gt p 0
+        if ne get g_ev_rel sub p 1 47
+          if ge p 960
+            ret 0
+          end
+          put g_ev_rel p 47
+          p = add p 1
+        end
+      end
+    else
+      if ge p 960
+        ret 0
+      end
+      put g_ev_rel p c
+      p = add p 1
+    end
+    i = add i 1
+  end
+  if gt p 0
+    if eq get g_ev_rel sub p 1 47
+      p = sub p 1
+    end
+  end
+  if gt tl 0
+    if gt p 0
+      if ge add p add tl 1 990
+        ret 0
+      end
+      put g_ev_rel p 47
+      p = add p 1
+    end
+    for j ulong tl bound 32
+      put g_ev_rel p get tail j
+      p = add p 1
+    end
+  end
+  for j ulong p bound 1000
+    put g_ev_path j get g_ev_rel j
+  end
+  put g_ev_plen 0 p
+  ret p
+end
+
+fn ev_chdir_root root view uchar * to bool
+  rl = len root
+  if or eq rl 0 gt rl 512
+    ret false
+  end
+  rb = new uchar 512 0
+  for i ulong rl bound 512
+    put rb i get root i
+  end
+  rfd = fopen rb 0 rl 540672 0
+  if lt rfd 0
+    ret false
+  end
+  cr = fchdir int rfd
+  x = fclose int rfd
+  ret eq cr 0
+end
+
+note Walks g_ev_rel[0..rlen) beneath current CWD enforcing O_NOFOLLOW on EVERY component.
+note Returns fd >= 0, -40 (-ELOOP/forbidden), or -2 (not found).
+fn ev_find_rel_slash pos ulong rlen ulong to ulong
+  sl = pos
+  while lt sl rlen bound 260
+    if ge sub sl pos 256
+      ret add pos 256
+    end
+    if eq get g_ev_rel sl 47
+      ret sl
+    end
+    sl = add sl 1
+  end
+  ret rlen
+end
+
+fn ev_open_rel_comp pos ulong slen ulong is_dir ulong to long
+  comp = new uchar 256 0
+  szo = new ulong 2 0
+  for j ulong slen bound 256
+    put comp j get g_ev_rel add pos j
+  end
+  if eq is_dir 1
+    dfd = fopen comp 0 slen 559104 0
+    if eq dfd -40
+      ret -40
+    end
+    if lt dfd 0
+      ret -2
+    end
+    kind = ev_fstat_kind int dfd szo
+    if ne kind 2
+      x = fclose int dfd
+      ret -2
+    end
+    cr = fchdir int dfd
+    x = fclose int dfd
+    if ne cr 0
+      ret -2
+    end
+    ret 0
+  end
+  lfd = fopen comp 0 slen 559104 0
+  if eq lfd -40
+    ret -40
+  end
+  if lt lfd 0
+    ret -2
+  end
+  ret lfd
+end
+
+fn ev_walk_rel_nofollow rlen ulong to long
+  pos = ulong 0
+  depth = ulong 0
+  while lt pos rlen bound 64
+    if ge depth 63
+      ret -40
+    end
+    depth = add depth 1
+    sl = ev_find_rel_slash pos rlen
+    slen = sub sl pos
+    if or eq slen 0 gt slen 255
+      ret -40
+    end
+    if eq get g_ev_rel pos 46
+      ret -40
+    end
+    if lt sl rlen
+      st = ev_open_rel_comp pos slen 1
+      if ne st 0
+        ret st
+      end
+      pos = add sl 1
+    else
+      ret ev_open_rel_comp pos slen 0
+    end
+  end
+  ret -40
+end
+
+fn ev_serve_reg_file fd int fsz ulong root view uchar * rlen ulong pol ulong to void
+  if eq get g_ev_async_mode 0 1
+    ci = sc_insert fd fsz root rlen get g_ev_now_ns 0
+    if lt ci SC_MAX
+      z = fclose fd
+      rc = ev_serve_slab_hit ci get g_ev_plen 0 ev_t_200 pol
+      ret
+    end
+  end
+  rc2 = ev_serve_open_fd fd fsz get g_ev_plen 0 ev_t_200 pol
+end
+
+note Returns 0=served, 1=not_found, 2=forbidden_sent, 3=is_dir
+fn ev_try_static_file root view uchar * uq ulong tail view uchar * pol ulong to ulong
+  szo = new ulong 2 0
+  rlen = ev_build_rel_path and uq 65535 shr uq 16 tail
+  if eq rlen 9999
+    x = ev_send_small ev_t_403 ev_t_b403 0
+    ret 2
+  end
+  if eq rlen 0
+    ret 1
+  end
+  if eq get g_ev_async_mode 0 1
+    ci = sc_lookup root rlen get g_ev_now_ns 0
+    if lt ci SC_MAX
+      x = ev_serve_slab_hit ci get g_ev_plen 0 ev_t_200 pol
+      ret 0
+    end
+  end
+  if not ev_chdir_root root
+    ret 1
+  end
+  fd = ev_walk_rel_nofollow rlen
+  if eq fd -40
+    x = ev_send_small ev_t_403 ev_t_b403 0
+    ret 2
+  end
+  if lt fd 0
+    ret 1
+  end
+  kind = ev_fstat_kind int fd szo
+  if eq kind 1
+    ev_serve_reg_file int fd get szo 0 root rlen pol
+    ret 0
+  end
+  x = fclose int fd
+  if eq kind 2
+    ret 3
+  end
+  ret 1
+end
+
+note Returns 0=no_index, 1=has_index, 2=forbidden_symlink
+fn ev_check_index_file root view uchar * u0 ulong q1 ulong to ulong
+  rlen = ev_build_rel_path u0 q1 ev_t_idx
+  if or eq rlen 0 eq rlen 9999
+    ret 0
+  end
+  if not ev_chdir_root root
+    ret 0
+  end
+  fd = ev_walk_rel_nofollow rlen
+  if eq fd -40
+    ret 2
+  end
+  if lt fd 0
+    ret 0
+  end
+  szo = new ulong 2 0
+  kind = ev_fstat_kind int fd szo
+  x = fclose int fd
+  if eq kind 1
+    ret 1
+  end
+  ret 0
+end
+
+fn ev_handle_dir_hit root view uchar * u0 ulong q1 ulong pol ulong to ulong
+  ir = ev_check_index_file root u0 q1
+  if eq ir 2
+    x = ev_send_small ev_t_403 ev_t_b403 0
+    ret 2
+  end
+  if eq ir 1
+    x = ev_send_redir_prefix 301 part ev_t_idx 0 0 u0 q1 or pol 256
+    ret 0
+  end
+  ret 1
+end
+
+fn ev_try_md_neg root view uchar * u0 ulong q1 ulong pol ulong to ulong
+  if eq get g_ev_rmeta RM_ACCL 0
+    ret 1
+  end
+  if not ev_req_contains_ci get g_ev_rmeta RM_ACC0 get g_ev_rmeta RM_ACCL ev_t_text_md
+    ret 1
+  end
+  mr = ev_try_static_file root or u0 shl q1 16 ev_t_idx_md pol
+  if eq mr 3
+    ret 1
+  end
+  ret mr
+end
+
+note Returns 0=served, 1=not_found, 2=forbidden_sent
+fn ev_serve_static_root root view uchar * u0 ulong q1 ulong pol ulong do_md_neg ulong to ulong
+  is_dir = eq get g_ev_req sub q1 1 47
+  if and eq do_md_neg 1 is_dir
+    mr = ev_try_md_neg root u0 q1 pol
+    if ne mr 1
+      ret mr
+    end
+  end
+  if not is_dir
+    rc = ev_try_static_file root or u0 shl q1 16 part ev_t_idx 0 0 pol
+    if eq rc 3
+      ret ev_handle_dir_hit root u0 q1 pol
+    end
+    ret rc
+  end
+  rc = ev_try_static_file root or u0 shl q1 16 ev_t_idx pol
+  if eq rc 3
+    ret 1
+  end
+  ret rc
+end
+
+note ---- Reverse Proxy Engine (Unbuffered SSE + memfd Buffered Forged) ----
+
+fn ev_px_connect to long
+  fd = socknew 2 526337 0
+  if lt fd 0
+    ret -1
+  end
+  put g_ev_one 0 1
+  x = sockopt int fd 6 1 g_ev_one 0 4
+  for i ulong 16
+    put g_ev_sa i 0
+  end
+  port = get g_ev_px PX_PORT
+  put g_ev_sa 0 2
+  put g_ev_sa 2 uchar shr port 8
+  put g_ev_sa 3 uchar and port 255
+  put g_ev_sa 4 uchar get g_ev_px PX_IP0
+  put g_ev_sa 5 uchar get g_ev_px PX_IP1
+  put g_ev_sa 6 uchar get g_ev_px PX_IP2
+  put g_ev_sa 7 uchar get g_ev_px PX_IP3
+  r = connect int fd g_ev_sa 0 16
+  if eq r 0
+    ret fd
+  end
+  if ne r -115
+    x = fclose int fd
+    ret -1
+  end
+  ctmo = mul long get g_ev_px PX_CTMO 1000000000
+  if le ctmo 0
+    ctmo = 3000000000
+  end
+  w = waitio int fd 4 ctmo
+  if le w 0
+    x = fclose int fd
+    ret -1
+  end
+  r2 = connect int fd g_ev_sa 0 16
+  if or eq r2 0 eq r2 -106
+    ret fd
+  end
+  x = fclose int fd
+  ret -1
+end
+
+fn ev_up_put p ulong t view uchar * to ulong
+  n = len t
+  for i ulong n bound 256
+    if lt add p i 8192
+      put g_ev_up_req add p i get t i
+    end
+  end
+  ret add p n
+end
+
+fn ev_up_crlf p ulong to ulong
+  if lt add p 1 8192
+    put g_ev_up_req p 13
+    put g_ev_up_req add p 1 10
+    ret add p 2
+  end
+  ret p
+end
+
+fn ev_up_ln p ulong t view uchar * to ulong
+  ret ev_up_crlf ev_up_put p t
+end
+
+fn ev_up_req_slice p ulong o ulong n ulong to ulong
+  for i ulong n bound 2048
+    if lt add p i 8192
+      put g_ev_up_req add p i get g_ev_req add o i
+    end
+  end
+  ret add p n
+end
+
+fn ev_up_fwd_hdr p ulong pre view uchar * o ulong n ulong to ulong
+  if eq n 0
+    ret p
+  end
+  q = ev_up_put p pre
+  q = ev_up_req_slice q o n
+  ret ev_up_crlf q
+end
+
+fn ev_up_u64 p0 ulong v ulong to ulong
+  d = new uchar 24 0
+  k = ulong 24
+  n = v
+  if eq n 0
+    if lt p0 8192
+      put g_ev_up_req p0 48
+    end
+    ret add p0 1
+  end
+  while gt n 0 bound 24
+    k = sub k 1
+    put d k uchar add 48 rem n 10
+    n = div n 10
+  end
+  p = p0
+  while lt k 24 bound 24
+    if lt p 8192
+      put g_ev_up_req p get d k
+      p = add p 1
+    end
+    k = add k 1
+  end
+  ret p
+end
+
+fn ev_up_send_all ufd int buf view uchar * n ulong dl long to ulong
+  sent = ulong 0
+  while lt sent n bound 65536
+    k = send ufd buf sent sub n sent 0
+    if gt k 0
+      sent = add sent ulong k
+    else
+      if or eq k -11 eq k -4
+        now = monons
+        if ge now dl
+          ret 1
+        end
+        if le waitio ufd 4 sub dl now 0
+          ret 1
+        end
+      else
+        ret 1
+      end
+    end
+  end
+  ret 0
+end
+
+fn ev_px_build_req to ulong
+  p = ulong 0
+  mc = get g_ev_rmeta RM_METHOD
+  if eq mc 2
+    p = ev_up_put p ev_t_up_head
+  else
+    if eq mc 3
+      p = ev_up_put p ev_t_up_post
+    else
+      p = ev_up_put p ev_t_up_get
+    end
+  end
+  ul = get g_ev_up_ulen 0
+  for i ulong ul bound 1024
+    if lt add p i 8192
+      put g_ev_up_req add p i get g_ev_up_uri i
+    end
+  end
+  p = add p ul
+  if eq get g_ev_px PX_H11 1
+    p = ev_up_put p part ev_t_up_h11 0 9
+  else
+    p = ev_up_put p part ev_t_up_h10 0 9
+  end
+  p = ev_up_crlf p
+  hm = get g_ev_px PX_HMODE
+  if eq hm 1
+    p = ev_up_ln p ev_t_up_host_allen
+  else
+    if eq hm 2
+      p = ev_up_ln p ev_t_up_host_ip
+    else
+      if eq hm 3
+        p = ev_up_ln p ev_t_up_host_aienos
+      else
+        if eq hm 4
+          p = ev_up_ln p ev_t_up_host_loc
+        else
+          p = ev_up_put p ev_t_up_host_pre
+          p = ev_up_req_slice p get g_ev_rmeta RM_HOST0 get g_ev_rmeta RM_HOST_NP
+          p = ev_up_crlf p
+        end
+      end
+    end
+  end
+  p = ev_up_ln p ev_t_conn_cl
+  if and eq get g_ev_px PX_XREAL 1 eq get g_ev_has_proxy 0 1
+    p = ev_up_put p ev_t_up_xrip
+    pl = get g_ev_pip_len 0
+    for i ulong pl bound 24
+      if lt add p i 8192
+        put g_ev_up_req add p i get g_ev_pip_str i
+      end
+    end
+    p = add p pl
+    p = ev_up_crlf p
+  end
+  if eq get g_ev_px PX_FBASE 1
+    p = ev_up_ln p ev_t_up_fbase
+    p = ev_up_put p ev_t_up_xff
+    pl = get g_ev_pip_len 0
+    for i ulong pl bound 24
+      if lt add p i 8192
+        put g_ev_up_req add p i get g_ev_pip_str i
+      end
+    end
+    p = add p pl
+    p = ev_up_crlf p
+    p = ev_up_ln p ev_t_up_xfp
+    p = ev_up_ln p ev_t_up_xfh_ip
+  end
+  p = ev_up_fwd_hdr p ev_t_up_acc get g_ev_rmeta RM_ACC0 get g_ev_rmeta RM_ACCL
+  p = ev_up_fwd_hdr p ev_t_up_ct get g_ev_rmeta RM_CT0 get g_ev_rmeta RM_CTL
+  p = ev_up_fwd_hdr p ev_t_up_ck get g_ev_rmeta RM_CK0 get g_ev_rmeta RM_CKL
+  p = ev_up_fwd_hdr p ev_t_up_orig get g_ev_rmeta RM_ORIG0 get g_ev_rmeta RM_ORIGL
+  p = ev_up_fwd_hdr p ev_t_up_ref get g_ev_rmeta RM_REF0 get g_ev_rmeta RM_REFL
+  p = ev_up_fwd_hdr p ev_t_up_ua get g_ev_rmeta RM_UA0 get g_ev_rmeta RM_UAL
+  if eq get g_ev_rmeta RM_HAS_CL 1
+    p = ev_up_put p ev_t_cl
+    p = ev_up_u64 p get g_ev_rmeta RM_CL
+    p = ev_up_crlf p
+  end
+  ret ev_up_crlf p
+end
+
+fn ev_px_send_body ufd int dl long to ulong
+  loc = new uchar 16384 0
+  if eq get g_ev_rmeta RM_HAS_CL 0
+    ret 0
+  end
+  remb = get g_ev_rmeta RM_CL
+  if eq remb 0
+    ret 0
+  end
+  hend = get g_ev_rmeta RM_HEND
+  rlen = get g_ev_rmeta RM_RLEN
+  if gt rlen hend
+    have = sub rlen hend
+    if gt have remb
+      have = remb
+    end
+    for i ulong have bound 16384
+      put loc i get g_ev_req add hend i
+    end
+    if ne ev_up_send_all ufd part loc 0 have have dl 0
+      ret 1
+    end
+    remb = sub remb have
+  end
+  chunk = new uchar 16000 0
+  while gt remb 0 bound 65536
+    want = remb
+    if gt want 16000
+      want = 16000
+    end
+    k = ts_app_read chunk want
+    if le k 0
+      ret 1
+    end
+    uk = ulong k
+    if ne ev_up_send_all ufd part chunk 0 uk uk dl 0
+      ret 1
+    end
+    remb = sub remb uk
+  end
+  ret 0
+end
+
+fn ev_rsp_find_hend rlen ulong to ulong
+  if lt rlen 4
+    ret 0
+  end
+  lim = sub rlen 3
+  i = ulong 0
+  while lt i lim bound 16384
+    if eq get g_ev_up_rsp i 13
+      if eq get g_ev_up_rsp add i 1 10
+        if eq get g_ev_up_rsp add i 2 13
+          if eq get g_ev_up_rsp add i 3 10
+            ret add i 4
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn ev_rsp_drop_hdr l0 ulong nlen ulong hpol ulong to bool
+  if or ev_rsp_ieq l0 nlen ev_t_h_conn or ev_rsp_ieq l0 nlen ev_t_h_ka or ev_rsp_ieq l0 nlen ev_t_h_te or ev_rsp_ieq l0 nlen ev_t_h_pconn ev_rsp_ieq l0 nlen ev_t_h_upg
+    ret true
+  end
+  if or eq hpol HP_AIENOS_API eq hpol HP_AGORA
+    if or ev_rsp_ieq l0 nlen ev_t_h_cc or ev_rsp_ieq l0 nlen ev_t_h_xcto or ev_rsp_ieq l0 nlen ev_t_h_hsts or ev_rsp_ieq l0 nlen ev_t_h_rp ev_rsp_ieq l0 nlen ev_t_h_csp
+      ret true
+    end
+  end
+  if eq hpol HP_AIENOS_NOW
+    if ev_rsp_ieq l0 nlen ev_t_h_hsts
+      ret true
+    end
+  end
+  if eq hpol HP_STRANDS
+    if or ev_rsp_ieq l0 nlen ev_t_h_xcto or ev_rsp_ieq l0 nlen ev_t_h_hsts or ev_rsp_ieq l0 nlen ev_t_h_rp ev_rsp_ieq l0 nlen ev_t_h_csp
+      ret true
+    end
+  end
+  if eq hpol HP_PLAYGROUND
+    if or ev_rsp_ieq l0 nlen ev_t_h_xcto or ev_rsp_ieq l0 nlen ev_t_h_hsts ev_rsp_ieq l0 nlen ev_t_h_rp
+      ret true
+    end
+  end
+  if eq hpol HP_GIT
+    if or ev_rsp_ieq l0 nlen ev_t_h_xcto ev_rsp_ieq l0 nlen ev_t_h_hsts
+      ret true
+    end
+  end
+  if eq hpol HP_FORGED
+    if or ev_rsp_ieq l0 nlen ev_t_h_hsts or ev_rsp_ieq l0 nlen ev_t_h_xfo or ev_rsp_ieq l0 nlen ev_t_h_rp or ev_rsp_ieq l0 nlen ev_t_h_xcto ev_rsp_ieq l0 nlen ev_t_h_xpb
+      ret true
+    end
+  end
+  ret false
+end
+
+fn ev_px_inject_hdrs p0 ulong hpol ulong has_safe_csp ulong to ulong
+  p = p0
+  if or eq hpol HP_AIENOS_API eq hpol HP_AGORA
+    p = ev_hb_ln p ev_t_cc_nostore
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_hsts_sub
+    p = ev_hb_ln p ev_t_ref_none
+    ret ev_hb_ln p ev_t_csp_none
+  end
+  if eq hpol HP_AIENOS_NOW
+    ret ev_hb_ln p ev_t_hsts_sub
+  end
+  if eq hpol HP_STRANDS
+    p = ev_hb_ln p ev_t_hsts_sub
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_ref_none
+    ret ev_hb_ln p ev_t_csp_strands
+  end
+  if eq hpol HP_PLAYGROUND
+    p = ev_hb_ln p ev_t_hsts_sub
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_ref_none
+    if eq has_safe_csp 0
+      p = ev_hb_ln p ev_t_csp_strands
+    end
+    ret p
+  end
+  if eq hpol HP_GIT
+    p = ev_hb_ln p ev_t_hsts_sub
+    ret ev_hb_ln p ev_t_nosniff
+  end
+  if eq hpol HP_FORGED
+    p = ev_hb_ln p ev_t_hsts_sub
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_xfo_deny
+    p = ev_hb_ln p ev_t_ref_same
+    if eq has_safe_csp 0
+      p = ev_hb_ln p ev_t_csp_forged
+    end
+    ret p
+  end
+  ret p
+end
+
+fn ev_px_one_rsp_hdr p ulong pos ulong leol ulong hpol ulong csp_out edit ulong 2 to ulong
+  col = pos
+  while lt col leol bound 128
+    if eq get g_ev_up_rsp col 58
+      break
+    end
+    col = add col 1
+  end
+  if or le col pos ge col leol
+    ret p
+  end
+  nlen = sub col pos
+  if ev_rsp_ieq pos nlen ev_t_h_csp
+    v0 = add col 1
+    vlen = sub leol v0
+    if ev_rsp_contains_ci v0 vlen ev_t_csp_chk_ns
+      put csp_out 0 1
+    end
+    if ev_rsp_contains_ci v0 vlen ev_t_csp_chk_sb
+      put csp_out 0 1
+    end
+  end
+  if ev_rsp_drop_hdr pos nlen hpol
+    ret p
+  end
+  q = ev_hb_rsp_slice p pos sub leol pos
+  ret ev_hb_crlf q
+end
+
+fn ev_px_build_rsp_hdr uhend ulong hpol ulong to ulong
+  eol = ulong 0
+  while lt eol uhend bound 512
+    if eq get g_ev_up_rsp eol 13
+      break
+    end
+    eol = add eol 1
+  end
+  if lt eol 12
+    ret 0
+  end
+  p = ev_hb_txt 0 ev_t_http11
+  p = ev_hb_rsp_slice p 8 sub eol 8
+  p = ev_hb_crlf p
+  cspf = new ulong 2 0
+  pos = add eol 2
+  hlim = sub uhend 2
+  while lt pos hlim bound 256
+    leol = pos
+    while lt leol hlim bound 4096
+      if eq get g_ev_up_rsp leol 13
+        break
+      end
+      leol = add leol 1
+    end
+    p = ev_px_one_rsp_hdr p pos leol hpol cspf
+    pos = add leol 2
+  end
+  p = ev_px_inject_hdrs p hpol get cspf 0
+  p = ev_hb_ln p ev_t_conn_cl
+  ret ev_hb_crlf p
+end
+
+fn ev_pfd_set idx ulong fd int ev ulong to void
+  off = mul idx 8
+  ufd = ulong uint fd
+  put g_ev_pfd off uchar and ufd 255
+  put g_ev_pfd add off 1 uchar and shr ufd 8 255
+  put g_ev_pfd add off 2 uchar and shr ufd 16 255
+  put g_ev_pfd add off 3 uchar and shr ufd 24 255
+  put g_ev_pfd add off 4 uchar and ev 255
+  put g_ev_pfd add off 5 uchar and shr ev 8 255
+  put g_ev_pfd add off 6 0
+  put g_ev_pfd add off 7 0
+end
+
+fn ev_pfd_rev idx ulong to ulong
+  off = mul idx 8
+  ret or ulong get g_ev_pfd add off 6 shl ulong get g_ev_pfd add off 7 8
+end
+
+fn ev_px_stream_body ufd int dl long to ulong
+  cfd = get g_ev_cfd 0
+  loc = new uchar 16000 0
+  while true bound 9223372036854775807
+    now = monons
+    if ge now dl
+      ret 0
+    end
+    remns = sub dl now
+    if gt remns 1000000000
+      remns = 1000000000
+    end
+    ev_pfd_set 0 ufd 1
+    ev_pfd_set 1 cfd 1
+    nr = pollfds g_ev_pfd 0 16 remns
+    if lt nr 0
+      if eq nr -4
+        continue
+      end
+      ret 1
+    end
+    if eq nr 0
+      continue
+    end
+    rev_c = ev_pfd_rev 1
+    if ne and rev_c 24 0
+      ret 0
+    end
+    rev_u = ev_pfd_rev 0
+    if ne and rev_u 25 0
+      k = recv ufd loc 0 16000 0
+      if gt k 0
+        if ne ts_app_write part loc 0 ulong k 0
+          ret 1
+        end
+      else
+        if eq k 0
+          ret 0
+        end
+        if and ne k -11 ne k -4
+          ret 0
+        end
+      end
+    else
+      if ne and rev_u 8 0
+        ret 0
+      end
+    end
+  end
+  ret 0
+end
+
+fn ev_px_stream_run ufd int dl long to ulong
+  loc = new uchar 16384 0
+  urlen = ulong 0
+  uhend = ulong 0
+  while lt urlen 16384 bound 256
+    k = recv ufd g_ev_up_rsp urlen sub 16384 urlen 0
+    if gt k 0
+      urlen = add urlen ulong k
+      uhend = ev_rsp_find_hend urlen
+      if gt uhend 0
+        break
+      end
+    else
+      if eq k 0
+        break
+      end
+      if or eq k -11 eq k -4
+        now = monons
+        if ge now dl
+          ret 502
+        end
+        if le waitio ufd 1 sub dl now 0
+          ret 502
+        end
+      else
+        ret 502
+      end
+    end
+  end
+  if eq uhend 0
+    ret 502
+  end
+  hlen = ev_px_build_rsp_hdr uhend get g_ev_px PX_HPOL
+  if eq hlen 0
+    ret 502
+  end
+  if ne ev_send_hdr hlen 0
+    ret 0
+  end
+  if eq get g_ev_rmeta RM_METHOD 2
+    ret 0
+  end
+  if gt urlen uhend
+    initb = sub urlen uhend
+    for i ulong initb bound 16384
+      put loc i get g_ev_up_rsp add uhend i
+    end
+    if ne ts_app_write part loc 0 initb 0
+      ret 0
+    end
+  end
+  x = ev_px_stream_body ufd dl
+  ret 0
+end
+
+fn ev_px_spool_in ufd int spfd int dl long to long
+  tot = ulong 0
+  loc = new uchar 16000 0
+  while lt tot 67108864 bound 65536
+    k = recv ufd loc 0 16000 0
+    if gt k 0
+      uk = ulong k
+      if ne write spfd loc 0 uk k
+        ret -1
+      end
+      tot = add tot uk
+    else
+      if eq k 0
+        ret long tot
+      end
+      if or eq k -11 eq k -4
+        now = monons
+        if ge now dl
+          ret -1
+        end
+        if le waitio ufd 1 sub dl now 0
+          ret -1
+        end
+      else
+        ret -1
+      end
+    end
+  end
+  ret long tot
+end
+
+fn ev_px_spool_body spfd int off0 ulong tot ulong to void
+  loc = new uchar 16000 0
+  off = off0
+  while lt off tot bound 65536
+    want = sub tot off
+    if gt want 16000
+      want = 16000
+    end
+    rk = pread spfd loc 0 want long off
+    if le rk 0
+      ret
+    end
+    if ne ts_app_write part loc 0 ulong rk 0
+      ret
+    end
+    off = add off ulong rk
+  end
+end
+
+fn ev_px_buffered_run ufd int dl long to ulong
+  spfd = memfd ev_t_mfd_name 0 len ev_t_mfd_name 1
+  if lt spfd 0
+    x = fclose ufd
+    ret 502
+  end
+  totl = ev_px_spool_in ufd int spfd dl
+  x = fclose ufd
+  if lt totl 16
+    x = fclose int spfd
+    ret 502
+  end
+  tot = ulong totl
+  hcap = tot
+  if gt hcap 16384
+    hcap = 16384
+  end
+  pr = pread int spfd g_ev_up_rsp 0 hcap 0
+  if le pr 0
+    x = fclose int spfd
+    ret 502
+  end
+  uhend = ev_rsp_find_hend ulong pr
+  if eq uhend 0
+    x = fclose int spfd
+    ret 502
+  end
+  hlen = ev_px_build_rsp_hdr uhend get g_ev_px PX_HPOL
+  if eq hlen 0
+    x = fclose int spfd
+    ret 502
+  end
+  if eq ev_send_hdr hlen 0
+    if ne get g_ev_rmeta RM_METHOD 2
+      ev_px_spool_body int spfd uhend tot
+    end
+  end
+  x = fclose int spfd
+  ret 0
+end
+
+fn ev_px_execute to ulong
+  if and eq get g_ev_rmeta RM_HAS_CL 1 gt get g_ev_rmeta RM_CL get g_ev_px PX_MAXB
+    x = ev_send_small ev_t_413 ev_t_b413 0
+    ret 0
+  end
+  if eq get g_ev_async_mode 0 1
+    put g_ev_want_proxy 0 1
+    ret 0
+  end
+  ufd = ev_px_connect
+  if lt ufd 0
+    ret 502
+  end
+  rlen = ev_px_build_req
+  sdl = add monons 30000000000
+  loc = new uchar 8192 0
+  for i ulong rlen bound 8192
+    put loc i get g_ev_up_req i
+  end
+  if ne ev_up_send_all int ufd part loc 0 rlen rlen sdl 0
+    x = fclose int ufd
+    ret 502
+  end
+  bdl = add monons 60000000000
+  if ne ev_px_send_body int ufd bdl 0
+    x = fclose int ufd
+    ret 502
+  end
+  rtmo = mul long get g_ev_px PX_RTMO 1000000000
+  if le rtmo 0
+    rtmo = 30000000000
+  end
+  rdl = add monons rtmo
+  if eq get g_ev_px PX_BUFFERED 1
+    rc = ev_px_buffered_run int ufd rdl
+    ret rc
+  end
+  rc = ev_px_stream_run int ufd rdl
+  x = fclose int ufd
+  ret rc
+end

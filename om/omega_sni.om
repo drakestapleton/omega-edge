@@ -1,0 +1,1209 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note omega-sni: Pure seeded OM-2 Layer-4 TLS SNI Passthrough Router + PROXY v1 + Per-IP Cap
+note Zero C, zero libc, zero heap, bounded static tables, fail-closed on unknown/malformed SNI.
+note Parity with Spark /etc/nginx/stream.d/sni-router.conf on sandbox loopback (default 127.0.0.1:18443).
+
+const MAX_SESS ulong 256
+const BUF_SZ ulong 16640
+const HDR_RESV ulong 64
+const TOT_BUF ulong 4259840
+const MAX_PFD ulong 520
+const PFD_BYTES ulong 4160
+
+const DEF_PORT ulong 18443
+const DEF_PERIP ulong 64
+const LISTEN_BACKLOG int 512
+
+const ST_FREE ulong 0
+const ST_PREREAD ulong 1
+const ST_CONNECTING ulong 2
+const ST_RELAY ulong 3
+
+const PREREAD_TMO_NS long 10000000000
+const CONNECT_TMO_NS long 5000000000
+const IDLE_TMO_NS long 3600000000000
+const SWEEP_NS long 250000000
+
+const RT_NONE ulong 0
+const RT_INTERPLANE ulong 1
+const RT_AIENOS_WWW ulong 2
+const RT_AIENOS_APEX ulong 3
+const RT_HOPBOT ulong 4
+const RT_HEADSCALE ulong 5
+
+const SNI_NEED ulong 0
+const SNI_REJECT ulong 99
+
+const G_NACT ulong 0
+const G_FREETOP ulong 1
+const G_LFD ulong 2
+const G_PORT ulong 3
+const G_PERIP ulong 4
+const G_RUN ulong 5
+const G_NPFD ulong 6
+const G_ACCEPTED ulong 7
+const G_ROUTED ulong 8
+const G_REJECTED ulong 9
+const G_PERIP_DROP ulong 10
+const G_TMO_DROP ulong 11
+const G_TICK ulong 12
+const G_SANDBOX ulong 13
+
+global g_cfg ulong 16
+global g_time long 4
+global g_one uchar 4
+global g_sa uchar 16
+global g_arg uchar 32
+global g_log uchar 128
+
+global g_pfd uchar 4160
+global g_pfd_sess ulong 520
+global g_pfd_side ulong 520
+
+global g_free ulong 256
+global g_act ulong 256
+global g_act_pos ulong 256
+
+global g_st ulong 256
+global g_cfd int 256
+global g_bfd int 256
+global g_ceof ulong 256
+global g_beof ulong 256
+global g_cshut ulong 256
+global g_bshut ulong 256
+global g_c2b_pos ulong 256
+global g_c2b_len ulong 256
+global g_b2c_pos ulong 256
+global g_b2c_len ulong 256
+global g_cip ulong 256
+global g_cport ulong 256
+global g_dip ulong 256
+global g_dport ulong 256
+global g_route ulong 256
+global g_t0 long 256
+
+global g_c2b uchar 4259840
+global g_b2c uchar 4259840
+
+text t_sni_interplane "interplane.io"
+text t_sni_www_interplane "www.interplane.io"
+text t_sni_www_aienos "www.aienos.com"
+text t_sni_aienos "aienos.com"
+text t_sni_hopbot "hopbot.org"
+text t_sni_www_hopbot "www.hopbot.org"
+text t_sni_hs "hs.aienos.com"
+
+text t_proxy_pre "PROXY TCP4 "
+text t_msg_start "omega-sni: listening 127.0.0.1:"
+text t_msg_perip " perip="
+text t_msg_err "omega-sni: bind/listen failed\n"
+text t_arg_sandbox "--sandbox"
+text t_msg_sandbox " mode=sandbox"
+
+note ---- basic byte & pollfd helpers ----
+
+fn to_lower c uchar to uchar
+  if and ge c 65 le c 90
+    ret add c 32
+  end
+  ret c
+end
+
+fn pfd_put idx ulong fd int ev ulong to void
+  off = mul idx 8
+  ufd = ulong uint fd
+  put g_pfd off uchar and ufd 255
+  put g_pfd add off 1 uchar and shr ufd 8 255
+  put g_pfd add off 2 uchar and shr ufd 16 255
+  put g_pfd add off 3 uchar and shr ufd 24 255
+  put g_pfd add off 4 uchar and ev 255
+  put g_pfd add off 5 uchar and shr ev 8 255
+  put g_pfd add off 6 0
+  put g_pfd add off 7 0
+end
+
+fn pfd_rev idx ulong to ulong
+  off = mul idx 8
+  lo = ulong get g_pfd add off 6
+  hi = ulong get g_pfd add off 7
+  ret or lo shl hi 8
+end
+
+fn u16_c2b off ulong to ulong
+  hi = ulong get g_c2b off
+  lo = ulong get g_c2b add off 1
+  ret or shl hi 8 lo
+end
+
+fn u24_c2b off ulong to ulong
+  b0 = ulong get g_c2b off
+  b1 = ulong get g_c2b add off 1
+  b2 = ulong get g_c2b add off 2
+  ret or or shl b0 16 shl b1 8 b2
+end
+
+fn c2b_ieq off ulong n ulong t view uchar * to bool
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 256
+    if ne to_lower get g_c2b add off i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn valid_sni_chars off ulong n ulong to bool
+  if or eq n 0 gt n 253
+    ret false
+  end
+  for i ulong n bound 256
+    c = get g_c2b add off i
+    ok = false
+    if and ge c 97 le c 122
+      ok = true
+    end
+    if and ge c 65 le c 90
+      ok = true
+    end
+    if and ge c 48 le c 57
+      ok = true
+    end
+    if or eq c 45 eq c 46
+      ok = true
+    end
+    if not ok
+      ret false
+    end
+  end
+  ret true
+end
+
+fn match_sni off ulong n ulong to ulong
+  if not valid_sni_chars off n
+    ret SNI_REJECT
+  end
+  if c2b_ieq off n t_sni_interplane
+    ret RT_INTERPLANE
+  end
+  if c2b_ieq off n t_sni_www_interplane
+    ret RT_INTERPLANE
+  end
+  if c2b_ieq off n t_sni_www_aienos
+    ret RT_AIENOS_WWW
+  end
+  if c2b_ieq off n t_sni_aienos
+    ret RT_AIENOS_APEX
+  end
+  if c2b_ieq off n t_sni_hopbot
+    ret RT_HOPBOT
+  end
+  if c2b_ieq off n t_sni_www_hopbot
+    ret RT_HOPBOT
+  end
+  if c2b_ieq off n t_sni_hs
+    ret RT_HEADSCALE
+  end
+  ret SNI_REJECT
+end
+
+note parse_sni_ext: inspects server_name extension body [ep, ep + el) in g_c2b
+fn parse_sni_ext ep ulong el ulong to ulong
+  if lt el 5
+    ret SNI_REJECT
+  end
+  llen = u16_c2b ep
+  if ne add 2 llen el
+    ret SNI_REJECT
+  end
+  q = add ep 2
+  qend = add ep el
+  while le add q 3 qend bound 16
+    nt = ulong get g_c2b q
+    nl = u16_c2b add q 1
+    q = add q 3
+    if gt add q nl qend
+      ret SNI_REJECT
+    end
+    if eq nt 0
+      ret match_sni q nl
+    end
+    q = add q nl
+  end
+  ret SNI_REJECT
+end
+
+note parse_exts: scans TLS ClientHello extensions [p, ext_end) for type 0x0000 (SNI)
+fn parse_exts p0 ulong ext_end ulong to ulong
+  p = p0
+  while le add p 4 ext_end bound 256
+    et = u16_c2b p
+    el = u16_c2b add p 2
+    p = add p 4
+    if gt add p el ext_end
+      ret SNI_REJECT
+    end
+    if eq et 0
+      ret parse_sni_ext p el
+    end
+    p = add p el
+  end
+  ret SNI_REJECT
+end
+
+note parse_client_hello: inspects g_c2b[base .. base + dlen).
+note Returns SNI_NEED (0), RT_* (1..5), or SNI_REJECT (99).
+fn parse_client_hello base ulong dlen ulong to ulong
+  if eq dlen 0
+    ret SNI_NEED
+  end
+  if ne get g_c2b base 22
+    ret SNI_REJECT
+  end
+  if lt dlen 5
+    ret SNI_NEED
+  end
+  if ne get g_c2b add base 1 3
+    ret SNI_REJECT
+  end
+  if gt get g_c2b add base 2 4
+    ret SNI_REJECT
+  end
+  rlen = u16_c2b add base 3
+  if or lt rlen 4 gt rlen 16384
+    ret SNI_REJECT
+  end
+  need = add 5 rlen
+  if lt dlen need
+    if ge dlen sub BUF_SZ HDR_RESV
+      ret SNI_REJECT
+    end
+    ret SNI_NEED
+  end
+  if ne get g_c2b add base 5 1
+    ret SNI_REJECT
+  end
+  hslen = u24_c2b add base 6
+  hsend = add base add 9 hslen
+  recend = add base need
+  if or lt hslen 39 gt hsend recend
+    ret SNI_REJECT
+  end
+  p = add base 43
+  if ge p hsend
+    ret SNI_REJECT
+  end
+  sidlen = ulong get g_c2b p
+  p = add p add 1 sidlen
+  if gt add p 2 hsend
+    ret SNI_REJECT
+  end
+  cslen = u16_c2b p
+  if or lt cslen 2 ne and cslen 1 0
+    ret SNI_REJECT
+  end
+  p = add p add 2 cslen
+  if ge p hsend
+    ret SNI_REJECT
+  end
+  cmlen = ulong get g_c2b p
+  if eq cmlen 0
+    ret SNI_REJECT
+  end
+  p = add p add 1 cmlen
+  if eq p hsend
+    ret SNI_REJECT
+  end
+  if gt add p 2 hsend
+    ret SNI_REJECT
+  end
+  extlen = u16_c2b p
+  p = add p 2
+  extend = add p extlen
+  if gt extend hsend
+    ret SNI_REJECT
+  end
+  ret parse_exts p extend
+end
+
+note ---- PROXY protocol v1 formatter ----
+
+fn fmt_u64 buf edit uchar 64 p ulong v ulong to ulong
+  d = new uchar 16 0
+  k = ulong 16
+  n = v
+  if eq n 0
+    if lt p 64
+      put buf p 48
+      ret add p 1
+    end
+    ret p
+  end
+  while gt n 0 bound 16
+    k = sub k 1
+    put d k uchar add 48 rem n 10
+    n = div n 10
+  end
+  cur = p
+  while lt k 16 bound 16
+    if lt cur 64
+      put buf cur get d k
+      cur = add cur 1
+    end
+    k = add k 1
+  end
+  ret cur
+end
+
+fn fmt_ipv4 buf edit uchar 64 p ulong ip ulong to ulong
+  cur = fmt_u64 buf p and shr ip 24 255
+  if lt cur 64
+    put buf cur 46
+    cur = add cur 1
+  end
+  cur = fmt_u64 buf cur and shr ip 16 255
+  if lt cur 64
+    put buf cur 46
+    cur = add cur 1
+  end
+  cur = fmt_u64 buf cur and shr ip 8 255
+  if lt cur 64
+    put buf cur 46
+    cur = add cur 1
+  end
+  ret fmt_u64 buf cur and ip 255
+end
+
+fn prepend_proxy_v1 s ulong to void
+  hdr = new uchar 64 0
+  p = ulong 0
+  for i ulong len t_proxy_pre bound 16
+    put hdr p get t_proxy_pre i
+    p = add p 1
+  end
+  p = fmt_ipv4 hdr p get g_cip s
+  put hdr p 32
+  p = add p 1
+  p = fmt_ipv4 hdr p get g_dip s
+  put hdr p 32
+  p = add p 1
+  p = fmt_u64 hdr p get g_cport s
+  put hdr p 32
+  p = add p 1
+  p = fmt_u64 hdr p get g_dport s
+  put hdr p 13
+  p = add p 1
+  put hdr p 10
+  p = add p 1
+  if gt p HDR_RESV
+    ret
+  end
+  start = sub HDR_RESV p
+  base = mul s BUF_SZ
+  for i ulong p bound 64
+    put g_c2b add base add start i get hdr i
+  end
+  put g_c2b_pos s start
+end
+
+note ---- session table management ----
+
+fn init_tables to void
+  for i ulong MAX_SESS bound 256
+    put g_free i sub sub MAX_SESS 1 i
+    put g_st i ST_FREE
+    put g_cfd i -1
+    put g_bfd i -1
+  end
+  put g_cfg G_FREETOP MAX_SESS
+  put g_cfg G_NACT 0
+end
+
+fn count_ip ip ulong to ulong
+  cnt = ulong 0
+  nact = get g_cfg G_NACT
+  for k ulong nact bound 256
+    s = get g_act k
+    if eq get g_cip s ip
+      cnt = add cnt 1
+    end
+  end
+  ret cnt
+end
+
+fn sa_ip to ulong
+  b0 = ulong get g_sa 4
+  b1 = ulong get g_sa 5
+  b2 = ulong get g_sa 6
+  b3 = ulong get g_sa 7
+  ret or or shl b0 24 shl b1 16 or shl b2 8 b3
+end
+
+fn sa_port to ulong
+  hi = ulong get g_sa 2
+  lo = ulong get g_sa 3
+  ret or shl hi 8 lo
+end
+
+fn sess_close s ulong to void
+  if eq get g_st s ST_FREE
+    ret
+  end
+  cfd = get g_cfd s
+  if ge cfd 0
+    x = fclose cfd
+    put g_cfd s -1
+  end
+  bfd = get g_bfd s
+  if ge bfd 0
+    x = fclose bfd
+    put g_bfd s -1
+  end
+  put g_st s ST_FREE
+  put g_ceof s 0
+  put g_beof s 0
+  put g_cshut s 0
+  put g_bshut s 0
+  put g_c2b_pos s 0
+  put g_c2b_len s 0
+  put g_b2c_pos s 0
+  put g_b2c_len s 0
+  put g_route s RT_NONE
+  nact = get g_cfg G_NACT
+  pos = get g_act_pos s
+  last = sub nact 1
+  if lt pos last
+    mv = get g_act last
+    put g_act pos mv
+    put g_act_pos mv pos
+  end
+  put g_cfg G_NACT last
+  ft = get g_cfg G_FREETOP
+  put g_free ft s
+  put g_cfg G_FREETOP add ft 1
+end
+
+fn sess_accept cfd int now long to void
+  nact = get g_cfg G_NACT
+  if ge nact MAX_SESS
+    x = fclose cfd
+    ret
+  end
+  pr = peername cfd g_sa 0 16
+  if lt pr 8
+    x = fclose cfd
+    ret
+  end
+  cip = sa_ip
+  cport = sa_port
+  if ge count_ip cip get g_cfg G_PERIP
+    put g_cfg G_PERIP_DROP add get g_cfg G_PERIP_DROP 1
+    x = fclose cfd
+    ret
+  end
+  sr = sockname cfd g_sa 0 16
+  dip = ulong 2130706433
+  dport = get g_cfg G_PORT
+  if ge sr 8
+    dip = sa_ip
+    dport = sa_port
+  end
+  ft = sub get g_cfg G_FREETOP 1
+  put g_cfg G_FREETOP ft
+  s = get g_free ft
+  put g_act nact s
+  put g_act_pos s nact
+  put g_cfg G_NACT add nact 1
+  put g_st s ST_PREREAD
+  put g_cfd s cfd
+  put g_bfd s -1
+  put g_ceof s 0
+  put g_beof s 0
+  put g_cshut s 0
+  put g_bshut s 0
+  put g_c2b_pos s HDR_RESV
+  put g_c2b_len s HDR_RESV
+  put g_b2c_pos s 0
+  put g_b2c_len s 0
+  put g_cip s cip
+  put g_cport s cport
+  put g_dip s dip
+  put g_dport s dport
+  put g_route s RT_NONE
+  put g_t0 s now
+  put g_cfg G_ACCEPTED add get g_cfg G_ACCEPTED 1
+end
+
+note ---- backend address & connect ----
+
+fn fill_backend_sa rt ulong to bool
+  for i ulong 16
+    put g_sa i 0
+  end
+  put g_sa 0 2
+  put g_sa 1 0
+  sb = get g_cfg G_SANDBOX
+  if eq rt RT_INTERPLANE
+    if eq sb 1
+      put g_sa 2 uchar 72
+      put g_sa 3 uchar 16
+    else
+      put g_sa 2 uchar 17
+      put g_sa 3 uchar 96
+    end
+    put g_sa 4 127
+    put g_sa 7 1
+    ret true
+  end
+  if eq rt RT_AIENOS_WWW
+    if eq sb 1
+      put g_sa 2 uchar 72
+      put g_sa 3 uchar 14
+    else
+      put g_sa 2 uchar 17
+      put g_sa 3 uchar 94
+    end
+    put g_sa 4 127
+    put g_sa 7 1
+    ret true
+  end
+  if eq rt RT_AIENOS_APEX
+    if eq sb 1
+      put g_sa 2 uchar 72
+      put g_sa 3 uchar 15
+    else
+      put g_sa 2 uchar 17
+      put g_sa 3 uchar 95
+    end
+    put g_sa 4 127
+    put g_sa 7 1
+    ret true
+  end
+  if eq rt RT_HOPBOT
+    if eq sb 1
+      put g_sa 2 uchar 72
+      put g_sa 3 uchar 17
+    else
+      put g_sa 2 uchar 17
+      put g_sa 3 uchar 97
+    end
+    put g_sa 4 127
+    put g_sa 7 1
+    ret true
+  end
+  if eq rt RT_HEADSCALE
+    put g_sa 2 uchar 1
+    put g_sa 3 uchar 187
+    put g_sa 4 192
+    put g_sa 5 168
+    put g_sa 6 1
+    put g_sa 7 192
+    ret true
+  end
+  ret false
+end
+
+fn flush_c2b s ulong now long to void
+  pos = get g_c2b_pos s
+  ln = get g_c2b_len s
+  if lt pos ln
+    base = mul s BUF_SZ
+    bfd = get g_bfd s
+    w = send bfd g_c2b add base pos sub ln pos 0
+    if lt w 0
+      if or eq w -11 eq w -4
+        ret
+      end
+      sess_close s
+      ret
+    end
+    pos = add pos ulong w
+    put g_t0 s now
+    if ge pos ln
+      put g_c2b_pos s 0
+      put g_c2b_len s 0
+    else
+      put g_c2b_pos s pos
+      ret
+    end
+  end
+  if and eq get g_ceof s 1 eq get g_bshut s 0
+    x = shutdown get g_bfd s 1
+    put g_bshut s 1
+  end
+end
+
+fn flush_b2c s ulong now long to void
+  pos = get g_b2c_pos s
+  ln = get g_b2c_len s
+  if lt pos ln
+    base = mul s BUF_SZ
+    cfd = get g_cfd s
+    w = send cfd g_b2c add base pos sub ln pos 0
+    if lt w 0
+      if or eq w -11 eq w -4
+        ret
+      end
+      sess_close s
+      ret
+    end
+    pos = add pos ulong w
+    put g_t0 s now
+    if ge pos ln
+      put g_b2c_pos s 0
+      put g_b2c_len s 0
+    else
+      put g_b2c_pos s pos
+      ret
+    end
+  end
+  if and eq get g_beof s 1 eq get g_cshut s 0
+    x = shutdown get g_cfd s 1
+    put g_cshut s 1
+  end
+end
+
+fn check_both_done s ulong to void
+  if eq get g_st s ST_FREE
+    ret
+  end
+  if and eq get g_ceof s 1 eq get g_beof s 1
+    if and eq get g_c2b_pos s get g_c2b_len s eq get g_b2c_pos s get g_b2c_len s
+      sess_close s
+    end
+  end
+end
+
+fn start_backend s ulong rt ulong now long to void
+  if ne rt RT_HEADSCALE
+    prepend_proxy_v1 s
+  end
+  if not fill_backend_sa rt
+    sess_close s
+    ret
+  end
+  fd = socknew 2 526337 0
+  if lt fd 0
+    sess_close s
+    ret
+  end
+  bfd = int fd
+  x = sockopt bfd 6 1 g_one 0 4
+  r = connect bfd g_sa 0 16
+  put g_bfd s bfd
+  put g_route s rt
+  put g_t0 s now
+  put g_cfg G_ROUTED add get g_cfg G_ROUTED 1
+  if eq r 0
+    put g_st s ST_RELAY
+    flush_c2b s now
+    check_both_done s
+    ret
+  end
+  if eq r -115
+    put g_st s ST_CONNECTING
+    ret
+  end
+  sess_close s
+end
+
+fn finish_connect s ulong now long to void
+  rt = get g_route s
+  if not fill_backend_sa rt
+    sess_close s
+    ret
+  end
+  bfd = get g_bfd s
+  r = connect bfd g_sa 0 16
+  if or eq r 0 eq r -106
+    put g_st s ST_RELAY
+    put g_t0 s now
+    flush_c2b s now
+    check_both_done s
+    ret
+  end
+  if eq r -115
+    ret
+  end
+  sess_close s
+end
+
+note ---- session I/O handlers ----
+
+fn handle_preread s ulong now long to void
+  cfd = get g_cfd s
+  base = mul s BUF_SZ
+  ln = get g_c2b_len s
+  if ge ln BUF_SZ
+    put g_cfg G_REJECTED add get g_cfg G_REJECTED 1
+    sess_close s
+    ret
+  end
+  k = recv cfd g_c2b add base ln sub BUF_SZ ln 0
+  if eq k 0
+    put g_cfg G_REJECTED add get g_cfg G_REJECTED 1
+    sess_close s
+    ret
+  end
+  if lt k 0
+    if or eq k -11 eq k -4
+      ret
+    end
+    sess_close s
+    ret
+  end
+  ln = add ln ulong k
+  put g_c2b_len s ln
+  dlen = sub ln HDR_RESV
+  rt = parse_client_hello add base HDR_RESV dlen
+  if eq rt SNI_NEED
+    ret
+  end
+  if eq rt SNI_REJECT
+    put g_cfg G_REJECTED add get g_cfg G_REJECTED 1
+    sess_close s
+    ret
+  end
+  start_backend s rt now
+end
+
+fn handle_c2b_read s ulong now long to void
+  if eq get g_ceof s 1
+    ret
+  end
+  ln = get g_c2b_len s
+  if ge ln BUF_SZ
+    ret
+  end
+  base = mul s BUF_SZ
+  k = recv get g_cfd s g_c2b add base ln sub BUF_SZ ln 0
+  if eq k 0
+    put g_ceof s 1
+    flush_c2b s now
+    check_both_done s
+    ret
+  end
+  if lt k 0
+    if or eq k -11 eq k -4
+      ret
+    end
+    sess_close s
+    ret
+  end
+  put g_c2b_len s add ln ulong k
+  put g_t0 s now
+  flush_c2b s now
+  check_both_done s
+end
+
+fn handle_b2c_read s ulong now long to void
+  if eq get g_beof s 1
+    ret
+  end
+  ln = get g_b2c_len s
+  if ge ln BUF_SZ
+    ret
+  end
+  base = mul s BUF_SZ
+  k = recv get g_bfd s g_b2c add base ln sub BUF_SZ ln 0
+  if eq k 0
+    put g_beof s 1
+    flush_b2c s now
+    check_both_done s
+    ret
+  end
+  if lt k 0
+    if or eq k -11 eq k -4
+      ret
+    end
+    sess_close s
+    ret
+  end
+  put g_b2c_len s add ln ulong k
+  put g_t0 s now
+  flush_b2c s now
+  check_both_done s
+end
+
+note ---- poll table builder & dispatcher ----
+
+fn add_pfd_entry np ulong fd int ev ulong s ulong side ulong to ulong
+  pfd_put np fd ev
+  put g_pfd_sess np s
+  put g_pfd_side np side
+  ret add np 1
+end
+
+fn relay_cev s ulong to ulong
+  ev = ulong 0
+  if eq get g_ceof s 0
+    if lt get g_c2b_len s BUF_SZ
+      ev = or ev 1
+    end
+  end
+  if lt get g_b2c_pos s get g_b2c_len s
+    ev = or ev 4
+  end
+  ret ev
+end
+
+fn relay_bev s ulong to ulong
+  ev = ulong 0
+  if eq get g_beof s 0
+    if lt get g_b2c_len s BUF_SZ
+      ev = or ev 1
+    end
+  end
+  if lt get g_c2b_pos s get g_c2b_len s
+    ev = or ev 4
+  end
+  ret ev
+end
+
+fn add_sess_pfd np0 ulong s ulong to ulong
+  np = np0
+  st = get g_st s
+  if eq st ST_PREREAD
+    ret add_pfd_entry np get g_cfd s 1 s 1
+  end
+  if eq st ST_CONNECTING
+    ret add_pfd_entry np get g_bfd s 4 s 2
+  end
+  if eq st ST_RELAY
+    cev = relay_cev s
+    if ne cev 0
+      np = add_pfd_entry np get g_cfd s cev s 1
+    end
+    bev = relay_bev s
+    if ne bev 0
+      np = add_pfd_entry np get g_bfd s bev s 2
+    end
+  end
+  ret np
+end
+
+fn build_pollfds lfd int to ulong
+  lev = ulong 0
+  if lt get g_cfg G_NACT MAX_SESS
+    lev = 1
+  end
+  np = add_pfd_entry 0 lfd lev 0 0
+  nact = get g_cfg G_NACT
+  for k ulong nact bound 256
+    np = add_sess_pfd np get g_act k
+  end
+  put g_cfg G_NPFD np
+  ret np
+end
+
+fn dispatch_one s ulong side ulong rev ulong now long to void
+  st = get g_st s
+  if eq st ST_FREE
+    ret
+  end
+  if eq st ST_PREREAD
+    if ne and rev 40 0
+      sess_close s
+      ret
+    end
+    if ne and rev 17 0
+      handle_preread s now
+    end
+    ret
+  end
+  if eq st ST_CONNECTING
+    if ne and rev 40 0
+      sess_close s
+      ret
+    end
+    if ne and rev 20 0
+      finish_connect s now
+    end
+    ret
+  end
+  if eq st ST_RELAY
+    if ne and rev 32 0
+      sess_close s
+      ret
+    end
+    if eq side 1
+      if ne and rev 4 0
+        flush_b2c s now
+        if eq get g_st s ST_FREE
+          ret
+        end
+      end
+      if ne and rev 25 0
+        handle_c2b_read s now
+        if eq get g_st s ST_FREE
+          ret
+        end
+      end
+      if ne and rev 8 0
+        sess_close s
+        ret
+      end
+      check_both_done s
+    else
+      if ne and rev 4 0
+        flush_c2b s now
+        if eq get g_st s ST_FREE
+          ret
+        end
+      end
+      if ne and rev 25 0
+        handle_b2c_read s now
+        if eq get g_st s ST_FREE
+          ret
+        end
+      end
+      if ne and rev 8 0
+        sess_close s
+        ret
+      end
+      check_both_done s
+    end
+  end
+end
+
+fn accept_burst lfd int now long to void
+  for b ulong 64
+    if ge get g_cfg G_NACT MAX_SESS
+      ret
+    end
+    cfd = accept lfd 526336
+    if lt cfd 0
+      ret
+    end
+    x = sockopt int cfd 6 1 g_one 0 4
+    sess_accept int cfd now
+  end
+end
+
+fn dispatch_all np ulong nready ulong lfd int now long to void
+  remr = nready
+  lrev = pfd_rev 0
+  if ne lrev 0
+    remr = sub remr 1
+  end
+  i = ulong 1
+  while and lt i np gt remr 0 bound 520
+    rev = pfd_rev i
+    if ne rev 0
+      remr = sub remr 1
+      dispatch_one get g_pfd_sess i get g_pfd_side i rev now
+    end
+    i = add i 1
+  end
+  if ne and lrev 1 0
+    accept_burst lfd now
+  end
+end
+
+fn sweep_timeouts now long to void
+  i = get g_cfg G_NACT
+  while gt i 0 bound 256
+    i = sub i 1
+    s = get g_act i
+    st = get g_st s
+    dt = sub now get g_t0 s
+    kill = false
+    if eq st ST_PREREAD
+      if ge dt PREREAD_TMO_NS
+        kill = true
+      end
+    else
+      if eq st ST_CONNECTING
+        if ge dt CONNECT_TMO_NS
+          kill = true
+        end
+      else
+        if eq st ST_RELAY
+          if ge dt IDLE_TMO_NS
+            kill = true
+          end
+        end
+      end
+    end
+    if kill
+      put g_cfg G_TMO_DROP add get g_cfg G_TMO_DROP 1
+      sess_close s
+    end
+  end
+end
+
+note ---- CLI parsing, listener setup, startup banner ----
+
+fn has_sandbox_flag to ulong
+  ac = argcnt
+  if le ac 1
+    ret 0
+  end
+  i = ulong 1
+  while lt i ulong ac bound 16
+    n = argread i g_arg 0 31
+    if eq n long len t_arg_sandbox
+      ok = true
+      for j ulong len t_arg_sandbox bound 16
+        if ne get g_arg j get t_arg_sandbox j
+          ok = false
+        end
+      end
+      if ok
+        ret 1
+      end
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn parse_u64_arg idx ulong defv ulong minv ulong maxv ulong to ulong
+  if le argcnt long idx
+    ret defv
+  end
+  n = argread idx g_arg 0 31
+  if le n 0
+    ret defv
+  end
+  v = ulong 0
+  for i ulong ulong n bound 16
+    c = get g_arg i
+    if or lt c 48 gt c 57
+      ret defv
+    end
+    v = add mul v 10 ulong sub c 48
+    if gt v maxv
+      ret defv
+    end
+  end
+  if lt v minv
+    ret defv
+  end
+  ret v
+end
+
+fn make_listener port ulong to long
+  fd = socknew 2 526337 0
+  if lt fd 0
+    ret fd
+  end
+  put g_one 0 1
+  r = sockopt int fd 1 2 g_one 0 4
+  x = sockopt int fd 1 15 g_one 0 4
+  x = sockopt int fd 6 1 g_one 0 4
+  for i ulong 16
+    put g_sa i 0
+  end
+  put g_sa 0 2
+  put g_sa 1 0
+  put g_sa 2 uchar shr port 8
+  put g_sa 3 uchar and port 255
+  put g_sa 4 127
+  put g_sa 7 1
+  if eq r 0
+    r = bind int fd g_sa 0 16
+  end
+  if eq r 0
+    r = listen int fd LISTEN_BACKLOG
+  end
+  if ne r 0
+    x = fclose int fd
+    ret r
+  end
+  ret fd
+end
+
+fn log_u64 p0 ulong v ulong to ulong
+  d = new uchar 16 0
+  k = ulong 16
+  n = v
+  if eq n 0
+    put g_log p0 48
+    ret add p0 1
+  end
+  while gt n 0 bound 16
+    k = sub k 1
+    put d k uchar add 48 rem n 10
+    n = div n 10
+  end
+  p = p0
+  while lt k 16 bound 16
+    put g_log p get d k
+    p = add p 1
+    k = add k 1
+  end
+  ret p
+end
+
+fn log_started port ulong perip ulong to void
+  p = ulong 0
+  for i ulong len t_msg_start bound 64
+    put g_log p get t_msg_start i
+    p = add p 1
+  end
+  p = log_u64 p port
+  for i ulong len t_msg_perip bound 16
+    put g_log p get t_msg_perip i
+    p = add p 1
+  end
+  p = log_u64 p perip
+  if eq get g_cfg G_SANDBOX 1
+    for i ulong len t_msg_sandbox bound 32
+      put g_log p get t_msg_sandbox i
+      p = add p 1
+    end
+  end
+  put g_log p 10
+  p = add p 1
+  x = write 2 g_log 0 p
+end
+
+fn main to int
+  init_tables
+  put g_cfg G_SANDBOX has_sandbox_flag
+  port = parse_u64_arg 1 DEF_PORT 1024 65535
+  perip = parse_u64_arg 2 DEF_PERIP 1 256
+  put g_cfg G_PORT port
+  put g_cfg G_PERIP perip
+  lfd = make_listener port
+  if lt lfd 0
+    x = write 2 t_msg_err 0 len t_msg_err
+    ret 2
+  end
+  put g_cfg G_LFD ulong lfd
+  now = monons
+  put g_time 0 now
+  put g_time 1 now
+  put g_cfg G_RUN 1
+  log_started port perip
+
+  while eq get g_cfg G_RUN 1 bound 9223372036854775807
+    np = build_pollfds int lfd
+    tmo = long 1000000000
+    if gt get g_cfg G_NACT 0
+      tmo = SWEEP_NS
+    end
+    nready = pollfds g_pfd 0 mul np 8 tmo
+    tk = add get g_cfg G_TICK 1
+    put g_cfg G_TICK tk
+    if or le nready 0 eq and tk 15 0
+      now = monons
+      put g_time 0 now
+    else
+      now = get g_time 0
+    end
+    if gt nready 0
+      dispatch_all np ulong nready int lfd now
+    end
+    if ge sub now get g_time 1 SWEEP_NS
+      put g_time 1 now
+      if gt get g_cfg G_NACT 0
+        sweep_timeouts now
+      end
+    end
+  end
+  ret 0
+end

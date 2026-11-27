@@ -1,0 +1,251 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/ecdsa_sign.om: Constant-time NIST P-256 ECDSA signing with RFC 6979 (HMAC-SHA256)
+note deterministic nonces + canonical ASN.1 DER encoder for TLS 1.3 server CertificateVerify
+note (signature scheme ecdsa_secp256r1_sha256 = 0x0403).
+note Composed after: om/tls/sha2.om, om/tls/hkdf.om, om/tls/ec.om, om/tls/ecdh.om.
+note Pure library unit (no om2 line, no main, no globals). Hardware DIT + stack/workspace scrub.
+
+fn ecs_redn w edit ulong ECWN o ulong a ulong to void
+  for j ulong 8
+    put w add 2 j get w add a j
+  end
+  put w 10 0
+  ecd_csub w ECCN o
+end
+
+fn ecs_nz w view ulong ECWN a ulong to ulong
+  z = ulong 0
+  for j ulong 8
+    z = or z get w add a j
+  end
+  ret shr or z sub 0 z 63
+end
+
+fn ecs_invn w edit ulong ECWN o ulong a ulong to void
+  ec_copy w EDAC add ECCN 16
+  for k ulong 256
+    i = sub 255 k
+    ecd_mul w ECCN EDAC EDAC EDAC
+    v = get w add ECCN shr i 5
+    if eq shr i 5 0
+      v = sub v 2
+    end
+    if eq and shr v and i 31 1 1
+      ecd_mul w ECCN EDAC EDAC a
+    end
+  end
+  ec_copy w o EDAC
+end
+
+fn ecs_cpy32 dst edit uchar 32 src view uchar 32 to void
+  for i ulong 32
+    put dst i get src i
+  end
+end
+
+fn ecs_hmac_init_step k view uchar 32 v view uchar 32 sep uchar x view uchar 32 h view uchar 32 ko edit uchar 32 to void
+  hc = new ulong 96 0
+  sb = new uchar 1 0
+  put sb 0 sep
+  hmac_init 256 hc k
+  hmac_update hc v
+  hmac_update hc sb
+  hmac_update hc x
+  hmac_update hc h
+  t = hmac_final hc ko
+  for i ulong 96
+    put hc i 0
+  end
+end
+
+fn ecs_hmac_v k view uchar 32 v view uchar 32 vo edit uchar 32 to void
+  hc = new ulong 96 0
+  hmac_init 256 hc k
+  hmac_update hc v
+  t = hmac_final hc vo
+  for i ulong 96
+    put hc i 0
+  end
+end
+
+fn ecs_hmac_retry k view uchar 32 v view uchar 32 ko edit uchar 32 to void
+  hc = new ulong 96 0
+  sb = new uchar 1 0
+  put sb 0 0
+  hmac_init 256 hc k
+  hmac_update hc v
+  hmac_update hc sb
+  t = hmac_final hc ko
+  for i ulong 96
+    put hc i 0
+  end
+end
+
+fn ecs_rfc6979_init d view uchar 32 hred view uchar 32 kv edit uchar 32 vv edit uchar 32 to void
+  kt = new uchar 32 0
+  vt = new uchar 32 0
+  for i ulong 32
+    put kv i 0
+    put vv i 1
+  end
+  ecs_hmac_init_step kv vv 0 d hred kt
+  ecs_cpy32 kv kt
+  ecs_hmac_v kv vv vt
+  ecs_cpy32 vv vt
+  ecs_hmac_init_step kv vv 1 d hred kt
+  ecs_cpy32 kv kt
+  ecs_hmac_v kv vv vt
+  ecs_cpy32 vv vt
+  for i ulong 32
+    put kt i 0
+    put vt i 0
+  end
+end
+
+fn ecs_try_k w edit ulong ECWN to ulong
+  if eq ecd_range w 0
+    ret 0
+  end
+  fin = ecd_mult w ECG
+  if eq fin 0
+    ret 0
+  end
+  ecs_redn w ECU2 EDR0
+  if eq ecs_nz w ECU2 0
+    ret 0
+  end
+  ecd_mul w ECCN ECA0 ECU2 add ECCN 28
+  ecd_mul w ECCN ECA1 ECU1 add ECCN 28
+  ecd_mul w ECCN ECA2 ECE add ECCN 28
+  ecd_mul w ECCN ECA0 ECA0 ECA1
+  ecd_add w ECCN ECA0 ECA0 ECA2
+  ecd_mul w ECCN ECSI EDK add ECCN 28
+  ecs_invn w ECSI ECSI
+  ecd_mul w ECCN ECSS ECSI ECA0
+  ecd_mul w ECCN ECSS ECSS ECON
+  if eq ecs_nz w ECSS 0
+    ret 0
+  end
+  ret 1
+end
+
+fn ecs_rfc6979_loop w edit ulong ECWN kv edit uchar 32 vv edit uchar 32 to ulong
+  kt = new uchar 32 0
+  vt = new uchar 32 0
+  done = ulong 0
+  for tries ulong 64
+    ecs_hmac_v kv vv vt
+    ecs_cpy32 vv vt
+    ec_load w EDK vv
+    if eq ecs_try_k w 1
+      done = 1
+      break
+    end
+    ecs_hmac_retry kv vv kt
+    ecs_cpy32 kv kt
+    ecs_hmac_v kv vv vt
+    ecs_cpy32 vv vt
+  end
+  for i ulong 32
+    put kt i 0
+    put vt i 0
+  end
+  ret done
+end
+
+fn ecdsa_sign_p256_core d view uchar * dg view uchar * sig edit uchar * to ulong
+  if or ne len d 32 ne len dg 32
+    ret 2
+  end
+  if lt len sig 64
+    ret 2
+  end
+  w = new ulong ECWN 0
+  d32 = new uchar 32 0
+  hred = new uchar 32 0
+  kv = new uchar 32 0
+  vv = new uchar 32 0
+  rc = ec_setup w 256
+  if ne rc 0
+    ecd_wipe w
+    ret rc
+  end
+  for i ulong 32
+    put d32 i get d i
+  end
+  ec_load w EDK d32
+  if eq ecd_range w 0
+    ecd_wipe w
+    for i ulong 32
+      put d32 i 0
+    end
+    ret 4
+  end
+  ec_copy w ECU1 EDK
+  ec_load w ECA0 dg
+  ecs_redn w ECE ECA0
+  ecd_out w ECE hred 0
+  ecs_rfc6979_init d32 hred kv vv
+  done = ecs_rfc6979_loop w kv vv
+  if eq done 1
+    ecd_out w ECU2 sig 0
+    ecd_out w ECSS sig 32
+  end
+  ecd_wipe w
+  for i ulong 32
+    put d32 i 0
+    put hred i 0
+    put kv i 0
+    put vv i 0
+  end
+  if eq done 0
+    ecd_zero sig
+    ret 6
+  end
+  ret 0
+end
+
+fn ecdsa_sign_p256_raw d view uchar * dg view uchar * sig edit uchar * to ulong
+  prev = dit 1
+  r = ecdsa_sign_p256_core d dg sig
+  z = scrub 16384
+  z = dit int prev
+  ret r
+end
+
+fn ecs_der_int sig view uchar * off ulong der edit uchar * p ulong to ulong
+  st = ulong 0
+  while lt st 31 bound 32
+    if ne get sig add off st 0
+      break
+    end
+    st = add st 1
+  end
+  n = sub 32 st
+  pad = ulong 0
+  if ge get sig add off st 128
+    pad = 1
+  end
+  put der p 2
+  put der add p 1 uchar add n pad
+  q = add p 2
+  if eq pad 1
+    put der q 0
+    q = add q 1
+  end
+  for i ulong n bound 32
+    put der add q i get sig add off add st i
+  end
+  ret add q n
+end
+
+fn ecdsa_p256_der sig view uchar * der edit uchar * to ulong
+  if or lt len sig 64 lt len der 72
+    ret 0
+  end
+  p = ecs_der_int sig 0 der 2
+  p = ecs_der_int sig 32 der p
+  put der 0 48
+  put der 1 uchar sub p 2
+  ret p
+end

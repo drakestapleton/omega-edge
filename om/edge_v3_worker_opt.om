@@ -1,0 +1,1574 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/edge_v3_worker_opt.om: Multi-worker SO_REUSEPORT non-blocking pollfds TLS 1.3 + HTTP/1.1 Keep-Alive engine.
+note 512 concurrent TLS 1.3 slots per worker (x4 workers = 2,048 concurrent TLS 1.3 sessions on Pi 5),
+note coalesced Server Flight, coalesced 16,384 B in-place TLS 1.3 records, zero-copy L1D-hot write path,
+note automatic prlimit RLIMIT_NOFILE, cpuset pinning, parent-death getppid watchdog, and hybrid proxy handoff.
+
+const WK_MAX_CONNS ulong 512
+const WK_RX_SZ ulong 16645
+const WK_TX_SZ ulong 16645
+const WK_REQ_SZ ulong 16384
+const WK_LISTEN_BACKLOG int 4096
+
+const WK_HS_TMO_NS long 5000000000
+const WK_IDLE_TMO_NS long 15000000000
+const WK_SWEEP_NS long 250000000
+
+const WK_ST_FREE ulong 0
+const WK_ST_PROXY ulong 1
+const WK_ST_TLS_CH ulong 2
+const WK_ST_TLS_SH_WR ulong 3
+const WK_ST_TLS_CFIN ulong 4
+const WK_ST_HTTP_RD ulong 5
+const WK_ST_HTTP_WR ulong 6
+const WK_ST_CLOSE_WR ulong 7
+
+const WK_S_NCONNS ulong 0
+const WK_S_FREETOP ulong 1
+const WK_S_LFD ulong 2
+const WK_S_TICK ulong 3
+const WK_S_NWRK ulong 4
+
+global g_wk_st ulong 8
+global g_wk_time long 4
+global g_wk_pfd uchar 4104
+global g_wk_fd int 513
+global g_wk_bid ulong 513
+global g_wk_free ulong 512
+
+global g_c_st ulong 512
+global g_c_t0 long 512
+global g_c_keep ulong 512
+global g_c_has_proxy ulong 512
+global g_c_pip_u32 ulong 512
+global g_c_pip_len ulong 512
+global g_c_pip_str uchar 12288
+
+global g_c_suite ulong 512
+global g_c_alg ulong 512
+global g_c_hlen ulong 512
+global g_c_klen ulong 512
+global g_c_wenc ulong 512
+global g_c_renc ulong 512
+global g_c_wseq ulong 512
+global g_c_rseq ulong 512
+global g_c_ccs ulong 512
+global g_c_alpn ulong 512
+global g_c_wkey uchar 16384
+global g_c_wiv uchar 6144
+global g_c_rkey uchar 16384
+global g_c_riv uchar 6144
+global g_c_cap uchar 24576
+global g_c_expfin uchar 24576
+
+global g_c_rx uchar 8522240
+global g_c_rxlen ulong 512
+global g_c_tx uchar 8522240
+global g_c_txpos ulong 512
+global g_c_txlen ulong 512
+global g_c_req uchar 8388608
+global g_c_reqlen ulong 512
+
+global g_c_srck ulong 512
+global g_c_sfd int 512
+global g_c_slab_off ulong 512
+global g_c_srem ulong 512
+
+text wk_t_arg_workers "--workers"
+text wk_t_arg_bench "--bench"
+text wk_t_arg_cache "--cache"
+text wk_t_arg_nocache "--no-cache"
+text wk_t_msg_w " workers="
+text wk_t_msg_b " bench=1"
+text wk_t_msg_c " cache=1"
+
+note ---- OS resource & affinity helpers ----
+
+fn wk_raise_nofile to void
+  rl = new uchar 32 0
+  if ne prlimit 0 7 rl 0 16 0
+    ret
+  end
+  rmax = ulong 0
+  for i ulong 8 unroll
+    rmax = or rmax shl ulong get rl add 8 i mul i 8
+  end
+  want = ulong 65536
+  if gt want rmax
+    want = rmax
+  end
+  for i ulong 8 unroll
+    put rl i uchar and shr want mul i 8 255
+    put rl add 8 i uchar and shr rmax mul i 8 255
+  end
+  x = prlimit 0 7 rl 0 32
+end
+
+fn wk_pin_cpu core ulong to void
+  if ge core 64
+    ret
+  end
+  mask = new uchar 8 0
+  b = shr core 3
+  put mask b uchar shl ulong 1 and core 7
+  x = cpuset 0 mask 0 8
+end
+
+note ---- pollfd helpers ----
+
+fn wk_pfd_set slot ulong fd int ev ulong to void
+  off = mul slot 8
+  ufd = ulong uint fd
+  put g_wk_pfd off uchar and ufd 255
+  put g_wk_pfd add off 1 uchar and shr ufd 8 255
+  put g_wk_pfd add off 2 uchar and shr ufd 16 255
+  put g_wk_pfd add off 3 uchar and shr ufd 24 255
+  put g_wk_pfd add off 4 uchar and ev 255
+  put g_wk_pfd add off 5 uchar and shr ev 8 255
+  put g_wk_pfd add off 6 0
+  put g_wk_pfd add off 7 0
+end
+
+fn wk_pfd_ev slot ulong ev ulong to void
+  off = mul slot 8
+  put g_wk_pfd add off 4 uchar and ev 255
+  put g_wk_pfd add off 5 uchar and shr ev 8 255
+end
+
+fn wk_pfd_rev slot ulong to ulong
+  off = mul slot 8
+  ret or ulong get g_wk_pfd add off 6 shl ulong get g_wk_pfd add off 7 8
+end
+
+note ---- per-slot TLS state load / save / wipe ----
+
+fn wk_ts_load_w bid ulong to void
+  put g_ts_v TS_F_SUITE get g_c_suite bid
+  put g_ts_v TS_F_ALG get g_c_alg bid
+  put g_ts_v TS_F_HLEN get g_c_hlen bid
+  put g_ts_v TS_F_KLEN get g_c_klen bid
+  put g_ts_v TS_F_WENC get g_c_wenc bid
+  put g_ts_v TS_F_WSEQ get g_c_wseq bid
+  kb = mul bid 32
+  for i ulong 32 unroll
+    put g_ts_wkey i get g_c_wkey add kb i
+  end
+  ib = mul bid 12
+  for i ulong 12 unroll
+    put g_ts_wiv i get g_c_wiv add ib i
+  end
+end
+
+fn wk_ts_save_w bid ulong to void
+  put g_c_wseq bid get g_ts_v TS_F_WSEQ
+end
+
+fn wk_ts_load_r bid ulong to void
+  put g_ts_v TS_F_SUITE get g_c_suite bid
+  put g_ts_v TS_F_ALG get g_c_alg bid
+  put g_ts_v TS_F_HLEN get g_c_hlen bid
+  put g_ts_v TS_F_KLEN get g_c_klen bid
+  put g_ts_v TS_F_RENC get g_c_renc bid
+  put g_ts_v TS_F_RSEQ get g_c_rseq bid
+  kb = mul bid 32
+  for i ulong 32 unroll
+    put g_ts_rkey i get g_c_rkey add kb i
+  end
+  ib = mul bid 12
+  for i ulong 12 unroll
+    put g_ts_riv i get g_c_riv add ib i
+  end
+end
+
+fn wk_ts_save_r bid ulong to void
+  put g_c_rseq bid get g_ts_v TS_F_RSEQ
+end
+
+fn wk_ts_save_hs bid ulong cap view uchar 48 exp view uchar 48 to void
+  put g_c_suite bid get g_ts_v TS_F_SUITE
+  put g_c_alg bid get g_ts_v TS_F_ALG
+  put g_c_hlen bid get g_ts_v TS_F_HLEN
+  put g_c_klen bid get g_ts_v TS_F_KLEN
+  put g_c_wenc bid get g_ts_v TS_F_WENC
+  put g_c_renc bid get g_ts_v TS_F_RENC
+  put g_c_wseq bid get g_ts_v TS_F_WSEQ
+  put g_c_rseq bid get g_ts_v TS_F_RSEQ
+  put g_c_alpn bid get g_ts_v TS_F_ALPN
+  kb = mul bid 32
+  for i ulong 32 unroll
+    put g_c_wkey add kb i get g_ts_wkey i
+    put g_c_rkey add kb i get g_ts_rkey i
+  end
+  ib = mul bid 12
+  for i ulong 12 unroll
+    put g_c_wiv add ib i get g_ts_wiv i
+    put g_c_riv add ib i get g_ts_riv i
+  end
+  cb = mul bid 48
+  for i ulong 48
+    put g_c_cap add cb i get cap i
+    put g_c_expfin add cb i get exp i
+  end
+end
+
+fn wk_ts_save_app_r bid ulong to void
+  put g_c_renc bid get g_ts_v TS_F_RENC
+  put g_c_rseq bid get g_ts_v TS_F_RSEQ
+  kb = mul bid 32
+  for i ulong 32 unroll
+    put g_c_rkey add kb i get g_ts_rkey i
+  end
+  ib = mul bid 12
+  for i ulong 12 unroll
+    put g_c_riv add ib i get g_ts_riv i
+  end
+  cb = mul bid 48
+  for i ulong 48
+    put g_c_cap add cb i 0
+    put g_c_expfin add cb i 0
+  end
+end
+
+fn wk_wipe_bid bid ulong to void
+  kb = mul bid 32
+  for i ulong 32 unroll
+    put g_c_wkey add kb i 0
+    put g_c_rkey add kb i 0
+  end
+  ib = mul bid 12
+  for i ulong 12 unroll
+    put g_c_wiv add ib i 0
+    put g_c_riv add ib i 0
+  end
+  cb = mul bid 48
+  for i ulong 48
+    put g_c_cap add cb i 0
+    put g_c_expfin add cb i 0
+  end
+end
+
+note ---- O(1) connection table ----
+
+fn wk_init_tables to void
+  for i ulong WK_MAX_CONNS bound 512
+    put g_wk_free i sub sub WK_MAX_CONNS 1 i
+    put g_c_st i WK_ST_FREE
+    put g_c_sfd i -1
+  end
+  put g_wk_st WK_S_FREETOP WK_MAX_CONNS
+  put g_wk_st WK_S_NCONNS 0
+  sc_flush_all
+end
+
+fn wk_conn_add cfd int now long to void
+  nc = get g_wk_st WK_S_NCONNS
+  if ge nc WK_MAX_CONNS
+    x = fclose cfd
+    ret
+  end
+  ft = sub get g_wk_st WK_S_FREETOP 1
+  put g_wk_st WK_S_FREETOP ft
+  bid = get g_wk_free ft
+  slot = add nc 1
+  put g_wk_st WK_S_NCONNS slot
+  put g_wk_fd slot cfd
+  put g_wk_bid slot bid
+  if eq get g_ev_use_proxy 0 1
+    put g_c_st bid WK_ST_PROXY
+  else
+    put g_c_st bid WK_ST_TLS_CH
+  end
+  put g_c_t0 bid now
+  put g_c_keep bid 0
+  put g_c_has_proxy bid 0
+  put g_c_pip_u32 bid 0
+  put g_c_pip_len bid 0
+  put g_c_wenc bid 0
+  put g_c_renc bid 0
+  put g_c_wseq bid 0
+  put g_c_rseq bid 0
+  put g_c_ccs bid 0
+  put g_c_rxlen bid 0
+  put g_c_txpos bid 0
+  put g_c_txlen bid 0
+  put g_c_reqlen bid 0
+  put g_c_srck bid 0
+  put g_c_sfd bid -1
+  put g_c_slab_off bid 0
+  put g_c_srem bid 0
+  wk_pfd_set slot cfd 1
+  if ge slot WK_MAX_CONNS
+    wk_pfd_ev 0 0
+  end
+end
+
+fn wk_conn_close slot ulong to void
+  fd = get g_wk_fd slot
+  bid = get g_wk_bid slot
+  if ge fd 0
+    x = fclose fd
+  end
+  sfd = get g_c_sfd bid
+  if ge sfd 0
+    x = fclose sfd
+    put g_c_sfd bid -1
+  end
+  put g_c_st bid WK_ST_FREE
+  put g_c_srck bid 0
+  put g_c_srem bid 0
+  wk_wipe_bid bid
+  ft = get g_wk_st WK_S_FREETOP
+  put g_wk_free ft bid
+  put g_wk_st WK_S_FREETOP add ft 1
+  nc = get g_wk_st WK_S_NCONNS
+  if lt slot nc
+    put g_wk_fd slot get g_wk_fd nc
+    put g_wk_bid slot get g_wk_bid nc
+    dst = mul slot 8
+    src = mul nc 8
+    for b ulong 8 unroll
+      put g_wk_pfd add dst b get g_wk_pfd add src b
+    end
+  end
+  put g_wk_st WK_S_NCONNS sub nc 1
+  wk_pfd_ev 0 1
+end
+
+fn wk_shift_rx bid ulong n ulong to void
+  ln = get g_c_rxlen bid
+  if ge n ln
+    put g_c_rxlen bid 0
+    ret
+  end
+  remb = sub ln n
+  base = mul bid WK_RX_SZ
+  for i ulong remb bound 16645
+    put g_c_rx add base i get g_c_rx add base add n i
+  end
+  put g_c_rxlen bid remb
+end
+
+fn wk_shift_req bid ulong n ulong to void
+  ln = get g_c_reqlen bid
+  if ge n ln
+    put g_c_reqlen bid 0
+    ret
+  end
+  remb = sub ln n
+  base = mul bid WK_REQ_SZ
+  for i ulong remb bound 16384
+    put g_c_req add base i get g_c_req add base add n i
+  end
+  put g_c_reqlen bid remb
+end
+
+fn wk_queue_tx bid ulong src view uchar * off ulong n ulong to void
+  base = mul bid WK_TX_SZ
+  for i ulong n bound 16645
+    put g_c_tx add base i get src add off i
+  end
+  put g_c_txpos bid 0
+  put g_c_txlen bid n
+end
+
+fn wk_send_alert_and_close slot ulong lvl uchar desc uchar to void
+  al = new uchar 64 0
+  bid = get g_wk_bid slot
+  fd = get g_wk_fd slot
+  wk_ts_load_w bid
+  n = ts_build_alert_rec lvl desc al
+  if gt n 0
+    x = send fd al 0 n 0
+    wk_ts_save_w bid
+  end
+  wk_conn_close slot
+end
+
+note ---- Hybrid reverse-proxy / SSE fork handoff ----
+
+fn wk_dispatch_vhost_route to void
+  m = get g_ev_mode 0
+  if eq m MODE_AIENOS
+    ev_route_aienos
+  else
+    if eq m MODE_APEX
+      ev_route_apex
+    else
+      if eq m MODE_INTERPLANE
+        ev_route_interplane
+      else
+        ev_route_hopbot
+      end
+    end
+  end
+end
+
+fn wk_child_close_others keep_slot ulong to void
+  x = fclose int get g_wk_st WK_S_LFD
+  rfd = get g_rl_lfd 0
+  if ge rfd 0
+    x = fclose rfd
+  end
+  nc = get g_wk_st WK_S_NCONNS
+  for i ulong nc bound 512
+    s = add i 1
+    if ne s keep_slot
+      fd = get g_wk_fd s
+      if ge fd 0
+        x = fclose fd
+      end
+      sfd = get g_c_sfd get g_wk_bid s
+      if ge sfd 0
+        x = fclose sfd
+      end
+    end
+  end
+end
+
+fn wk_handoff_proxy slot ulong to void
+  bid = get g_wk_bid slot
+  cfd = get g_wk_fd slot
+  pid = fork
+  if eq pid 0
+    wk_child_close_others slot
+    put g_ev_async_mode 0 0
+    put g_ev_want_proxy 0 0
+    put g_ev_cfd 0 cfd
+    put g_ev_rl_fd 0 -1
+    wk_ts_load_w bid
+    wk_ts_load_r bid
+    put g_ts_v TS_F_FD ulong uint cfd
+    put g_ts_v TS_F_CLOSED 0
+    put g_ts_ppos 0 0
+    put g_ts_plen 0 0
+    ts_set_vhost_mode get g_ev_mode 0
+    ts_set_io_tmo 30000000000
+    wk_dispatch_vhost_route
+    ts_close_notify
+    rfd = get g_ev_rl_fd 0
+    if ge rfd 0
+      x = fclose rfd
+    end
+    x = fclose cfd
+    exit 0
+  end
+  wk_conn_close slot
+end
+
+note ---- Coalesced 16,384 B TLS 1.3 response writer ----
+
+fn wk_read_fd_exact fd int dst edit uchar 16406 off ulong want ulong to ulong
+  got = ulong 0
+  while lt got want bound 256
+    k = read fd dst add off got sub want got
+    if le k 0
+      ret got
+    end
+    got = add got ulong k
+  end
+  ret got
+end
+
+fn wk_drain_tx_buf slot ulong to ulong
+  bid = get g_wk_bid slot
+  fd = get g_wk_fd slot
+  pos = get g_c_txpos bid
+  ln = get g_c_txlen bid
+  if ge pos ln
+    ret 0
+  end
+  base = mul bid WK_TX_SZ
+  w = send fd g_c_tx add base pos sub ln pos 0
+  if lt w 0
+    if or eq w -11 eq w -4
+      ret 1
+    end
+    wk_conn_close slot
+    ret 2
+  end
+  pos = add pos ulong w
+  if lt pos ln
+    put g_c_txpos bid pos
+    ret 1
+  end
+  put g_c_txpos bid 0
+  put g_c_txlen bid 0
+  ret 0
+end
+
+fn wk_fill_next_rec rec edit uchar 16406 bid ulong take ulong to bool
+  if eq get g_c_srck bid 2
+    soff = get g_c_slab_off bid
+    for i ulong take bound 16384
+      put rec add 5 i get g_sc_slab add soff i
+    end
+    put g_c_slab_off bid add soff take
+    ret true
+  end
+  sfd = get g_c_sfd bid
+  ret eq wk_read_fd_exact sfd rec 5 take take
+end
+
+note Returns 0 (done & keep), 1 (queued POLLOUT), 2 (closed)
+fn wk_pump_http_write slot ulong now long to ulong
+  rec = new uchar 16406 0
+  bid = get g_wk_bid slot
+  fd = get g_wk_fd slot
+  dr = wk_drain_tx_buf slot
+  if ne dr 0
+    ret dr
+  end
+  while gt get g_c_srem bid 0 bound 65536
+    remb = get g_c_srem bid
+    take = remb
+    if gt take 16384
+      take = 16384
+    end
+    if not wk_fill_next_rec rec bid take
+      wk_conn_close slot
+      ret 2
+    end
+    put g_c_srem bid sub remb take
+    wk_ts_load_w bid
+    wlen = ts_seal_record_inplace rec take 23
+    wk_ts_save_w bid
+    if eq wlen 0
+      wk_conn_close slot
+      ret 2
+    end
+    w = send fd rec 0 wlen 0
+    if lt w 0
+      if or eq w -11 eq w -4
+        wk_queue_tx bid rec 0 wlen
+        put g_c_st bid WK_ST_HTTP_WR
+        wk_pfd_ev slot 4
+        ret 1
+      end
+      wk_conn_close slot
+      ret 2
+    end
+    if lt ulong w wlen
+      wk_queue_tx bid rec ulong w sub wlen ulong w
+      put g_c_st bid WK_ST_HTTP_WR
+      wk_pfd_ev slot 4
+      ret 1
+    end
+  end
+  sfd = get g_c_sfd bid
+  if ge sfd 0
+    x = fclose sfd
+    put g_c_sfd bid -1
+  end
+  put g_c_srck bid 0
+  if eq get g_c_keep bid 1
+    put g_c_st bid WK_ST_HTTP_RD
+    put g_c_t0 bid now
+    wk_pfd_ev slot 1
+    ret 0
+  end
+  wk_send_alert_and_close slot 1 0
+  ret 2
+end
+
+fn wk_copy_hdr_to_rec rec edit uchar 16406 hlen ulong to void
+  for i ulong hlen bound 8192
+    put rec add 5 i get g_ev_hdr i
+  end
+end
+
+fn wk_copy_small_to_rec rec edit uchar 16406 dst ulong blen ulong to void
+  for i ulong blen bound 512
+    put rec add dst i get g_ev_resp_small i
+  end
+end
+
+fn wk_copy_slab_to_rec rec edit uchar 16406 dst ulong soff ulong take ulong to void
+  for i ulong take bound 16384
+    put rec add dst i get g_sc_slab add soff i
+  end
+end
+
+fn wk_fill_first_rec rec edit uchar 16406 bid ulong hlen ulong to long
+  kind = get g_ev_resp_kind 0
+  blen = get g_ev_resp_blen 0
+  wk_copy_hdr_to_rec rec hlen
+  put g_c_srck bid 0
+  put g_c_sfd bid -1
+  put g_c_srem bid 0
+  if eq kind 1
+    if gt blen 0
+      wk_copy_small_to_rec rec add 5 hlen blen
+      ret long add hlen blen
+    end
+    ret long hlen
+  end
+  take = sub 16384 hlen
+  if gt take blen
+    take = blen
+  end
+  if eq kind 2
+    sfd = get g_ev_resp_sfd 0
+    if gt take 0
+      if ne wk_read_fd_exact sfd rec add 5 hlen take take
+        if ge sfd 0
+          x = fclose sfd
+        end
+        ret -1
+      end
+    end
+    if gt blen take
+      put g_c_srck bid 1
+      put g_c_sfd bid sfd
+      put g_c_srem bid sub blen take
+    else
+      if ge sfd 0
+        x = fclose sfd
+      end
+    end
+    ret long add hlen take
+  end
+  if eq kind 3
+    soff = get g_ev_resp_slab_off 0
+    if gt take 0
+      wk_copy_slab_to_rec rec add 5 hlen soff take
+    end
+    if gt blen take
+      put g_c_srck bid 2
+      put g_c_slab_off bid add soff take
+      put g_c_srem bid sub blen take
+    end
+    ret long add hlen take
+  end
+  ret -1
+end
+
+note Coalesce HTTP response headers + first body bytes into ONE <= 16,384 B TLS 1.3 record!
+note Returns 0 (done & keep), 1 (queued POLLOUT), 2 (closed)
+fn wk_begin_resp slot ulong now long to ulong
+  rec = new uchar 16406 0
+  bid = get g_wk_bid slot
+  fd = get g_wk_fd slot
+  hlen = get g_ev_resp_hlen 0
+  put g_c_keep bid get g_ev_resp_keep 0
+  if or eq get g_ev_resp_kind 0 0 gt hlen 8192
+    wk_conn_close slot
+    ret 2
+  end
+  ptl = wk_fill_first_rec rec bid hlen
+  if lt ptl 0
+    wk_conn_close slot
+    ret 2
+  end
+  wk_ts_load_w bid
+  wlen = ts_seal_record_inplace rec ulong ptl 23
+  wk_ts_save_w bid
+  if eq wlen 0
+    wk_conn_close slot
+    ret 2
+  end
+  w = send fd rec 0 wlen 0
+  if lt w 0
+    if or eq w -11 eq w -4
+      wk_queue_tx bid rec 0 wlen
+      put g_c_st bid WK_ST_HTTP_WR
+      wk_pfd_ev slot 4
+      ret 1
+    end
+    wk_conn_close slot
+    ret 2
+  end
+  if lt ulong w wlen
+    wk_queue_tx bid rec ulong w sub wlen ulong w
+    put g_c_st bid WK_ST_HTTP_WR
+    wk_pfd_ev slot 4
+    ret 1
+  end
+  ret wk_pump_http_write slot now
+end
+
+note ---- HTTP request dispatcher inside worker ----
+
+fn wk_find_req_hend bid ulong rlen ulong to ulong
+  if lt rlen 4
+    ret 0
+  end
+  base = mul bid WK_REQ_SZ
+  lim = sub rlen 3
+  i = ulong 0
+  while lt i lim bound 16384
+    if eq get g_c_req add base i 13
+      if eq get g_c_req add base add i 1 10
+        if eq get g_c_req add base add i 2 13
+          if eq get g_c_req add base add i 3 10
+            ret add i 4
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn wk_load_proxy_meta bid ulong to void
+  put g_ev_has_proxy 0 get g_c_has_proxy bid
+  put g_ev_pip_u32 0 get g_c_pip_u32 bid
+  pl = get g_c_pip_len bid
+  put g_ev_pip_len 0 pl
+  pb = mul bid 24
+  for i ulong pl bound 24
+    put g_ev_pip_str i get g_c_pip_str add pb i
+  end
+end
+
+note Returns 0 (need more bytes / idle KA), 1 (queued POLLOUT), 2 (closed/handed off)
+fn wk_try_dispatch_http slot ulong now long to ulong
+  bid = get g_wk_bid slot
+  for pipe ulong 16
+    rlen = get g_c_reqlen bid
+    if eq rlen 0
+      ret 0
+    end
+    hend = wk_find_req_hend bid rlen
+    if eq hend 0
+      if ge rlen WK_REQ_SZ
+        put g_ev_async_mode 0 1
+        put g_ev_rmeta RM_KEEP 0
+        put g_ev_rmeta RM_METHOD 1
+        x = ev_send_small ev_t_400 ev_t_b400 0
+        ret wk_begin_resp slot now
+      end
+      ret 0
+    end
+    base = mul bid WK_REQ_SZ
+    for i ulong rlen bound 16384
+      put g_ev_req i get g_c_req add base i
+    end
+    wk_load_proxy_meta bid
+    put g_ev_async_mode 0 1
+    put g_ev_want_proxy 0 0
+    put g_ev_resp_kind 0 0
+    put g_ev_now_ns 0 now
+    if eq ev_parse_request_buf rlen hend 0
+      wk_dispatch_vhost_route
+    end
+    if eq get g_ev_want_proxy 0 1
+      wk_handoff_proxy slot
+      ret 2
+    end
+    wk_shift_req bid hend
+    br = wk_begin_resp slot now
+    if ne br 0
+      ret br
+    end
+  end
+  ret 0
+end
+
+note ---- TLS record & handshake state machine ----
+
+fn wk_rx_u16 bid ulong off ulong to ulong
+  base = mul bid WK_RX_SZ
+  ret or shl ulong get g_c_rx add base off 8 ulong get g_c_rx add base add off 1
+end
+
+fn wk_append_app_data slot ulong bid ulong rec view uchar 16645 ptlen ulong now long to ulong
+  qlen = get g_c_reqlen bid
+  if gt add qlen ptlen WK_REQ_SZ
+    put g_ev_async_mode 0 1
+    put g_ev_rmeta RM_KEEP 0
+    put g_ev_rmeta RM_METHOD 1
+    x = ev_send_small ev_t_400 ev_t_b400 0
+    ret wk_begin_resp slot now
+  end
+  qdst = add mul bid WK_REQ_SZ qlen
+  for i ulong ptlen bound 16384
+    put g_c_req add qdst i get rec add 5 i
+  end
+  put g_c_reqlen bid add qlen ptlen
+  put g_c_t0 bid now
+  ret wk_try_dispatch_http slot now
+end
+
+fn wk_try_skip_ccs bid ulong rlen ulong to bool
+  if or ne get g_c_ccs bid 0 ne rlen 1
+    ret false
+  end
+  base = mul bid WK_RX_SZ
+  if ne get g_c_rx add base 5 1
+    ret false
+  end
+  put g_c_ccs bid 1
+  wk_shift_rx bid 6
+  ret true
+end
+
+fn wk_copy_rx_to_rec bid ulong rec edit uchar 16645 need ulong to void
+  base = mul bid WK_RX_SZ
+  for i ulong need bound 16645
+    put rec i get g_c_rx add base i
+  end
+  wk_shift_rx bid need
+end
+
+fn wk_step_http_records slot ulong now long to void
+  rec = new uchar 16645 0
+  pto = new ulong 2 0
+  bid = get g_wk_bid slot
+  for nr ulong 16
+    if ne get g_c_st bid WK_ST_HTTP_RD
+      ret
+    end
+    rxlen = get g_c_rxlen bid
+    if lt rxlen 5
+      ret
+    end
+    oty = ulong get g_c_rx mul bid WK_RX_SZ
+    rlen = wk_rx_u16 bid 3
+    if gt rlen 16640
+      wk_send_alert_and_close slot 2 22
+      ret
+    end
+    if lt rxlen add 5 rlen
+      ret
+    end
+    if eq oty 20
+      if wk_try_skip_ccs bid rlen
+        continue
+      end
+      wk_send_alert_and_close slot 2 10
+      ret
+    end
+    if or ne oty 23 lt rlen 17
+      wk_send_alert_and_close slot 2 10
+      ret
+    end
+    wk_copy_rx_to_rec bid rec add 5 rlen
+    wk_ts_load_r bid
+    ity = ts_open_record_inplace rec rlen pto
+    wk_ts_save_r bid
+    if eq ity 0
+      wk_send_alert_and_close slot 2 20
+      ret
+    end
+    if eq ity 21
+      wk_send_alert_and_close slot 1 0
+      ret
+    end
+    if eq ity 23
+      if gt get pto 0 0
+        if ne wk_append_app_data slot bid rec get pto 0 now 0
+          ret
+        end
+      end
+    end
+  end
+end
+
+fn wk_finish_cfin slot ulong bid ulong rec edit uchar 16645 rlen ulong now long to void
+  cap = new uchar 48 0
+  exp = new uchar 48 0
+  cb = mul bid 48
+  for i ulong 48
+    put cap i get g_c_cap add cb i
+    put exp i get g_c_expfin add cb i
+  end
+  wk_ts_load_r bid
+  rc = ts_hs_verify_cfin rec rlen cap exp
+  for j ulong 48
+    put cap j 0
+    put exp j 0
+  end
+  if ne rc 0
+    wk_send_alert_and_close slot 2 uchar rc
+    ret
+  end
+  wk_ts_save_app_r bid
+  put g_c_st bid WK_ST_HTTP_RD
+  put g_c_t0 bid now
+  wk_pfd_ev slot 1
+  if gt get g_c_rxlen bid 0
+    wk_step_http_records slot now
+  end
+end
+
+fn wk_step_tls_cfin slot ulong now long to void
+  rec = new uchar 16645 0
+  bid = get g_wk_bid slot
+  for tries ulong 4
+    rxlen = get g_c_rxlen bid
+    if lt rxlen 5
+      ret
+    end
+    oty = ulong get g_c_rx mul bid WK_RX_SZ
+    rlen = wk_rx_u16 bid 3
+    if gt rlen 16640
+      wk_send_alert_and_close slot 2 22
+      ret
+    end
+    if lt rxlen add 5 rlen
+      ret
+    end
+    if eq oty 20
+      if wk_try_skip_ccs bid rlen
+        continue
+      end
+      wk_send_alert_and_close slot 2 10
+      ret
+    end
+    if or ne oty 23 lt rlen 17
+      wk_send_alert_and_close slot 2 10
+      ret
+    end
+    wk_copy_rx_to_rec bid rec add 5 rlen
+    wk_finish_cfin slot bid rec rlen now
+    ret
+  end
+end
+
+fn wk_send_flight slot ulong bid ulong fl view uchar 16384 flen ulong now long to void
+  fd = get g_wk_fd slot
+  w = send fd fl 0 flen 0
+  if lt w 0
+    if or eq w -11 eq w -4
+      wk_queue_tx bid fl 0 flen
+      put g_c_st bid WK_ST_TLS_SH_WR
+      put g_c_t0 bid now
+      wk_pfd_ev slot 4
+      ret
+    end
+    wk_conn_close slot
+    ret
+  end
+  if lt ulong w flen
+    wk_queue_tx bid fl ulong w sub flen ulong w
+    put g_c_st bid WK_ST_TLS_SH_WR
+    put g_c_t0 bid now
+    wk_pfd_ev slot 4
+    ret
+  end
+  put g_c_st bid WK_ST_TLS_CFIN
+  put g_c_t0 bid now
+  wk_pfd_ev slot 1
+  if gt get g_c_rxlen bid 0
+    wk_step_tls_cfin slot now
+  end
+end
+
+fn wk_send_plain_alert slot ulong desc uchar to void
+  al = new uchar 8 0
+  put al 0 21
+  put al 1 3
+  put al 2 3
+  put al 3 0
+  put al 4 2
+  put al 5 2
+  put al 6 desc
+  x = send get g_wk_fd slot al 0 7 0
+  wk_conn_close slot
+end
+
+fn wk_copy_rx_ch bid ulong ch edit uchar 16640 rlen ulong to void
+  cbase = add mul bid WK_RX_SZ 5
+  for i ulong rlen bound 16640
+    put ch i get g_c_rx add cbase i
+  end
+  wk_shift_rx bid add 5 rlen
+end
+
+fn wk_run_tls_ch slot ulong bid ulong rlen ulong now long to void
+  ch = new uchar 16640 0
+  fl = new uchar 16384 0
+  cap = new uchar 48 0
+  exp = new uchar 48 0
+  wk_copy_rx_ch bid ch rlen
+  ts_set_vhost_mode get g_ev_mode 0
+  flen = ts_hs_flight_from_ch part ch 0 rlen rlen fl cap exp
+  if eq flen 0
+    wk_conn_close slot
+    ret
+  end
+  if ne and flen 2147483648 0
+    alen = and flen 65535
+    if gt alen 0
+      x = send get g_wk_fd slot fl 0 alen 0
+    end
+    wk_conn_close slot
+    ret
+  end
+  wk_ts_save_hs bid cap exp
+  for j ulong 48
+    put cap j 0
+    put exp j 0
+  end
+  wk_send_flight slot bid fl flen now
+end
+
+fn wk_step_tls_ch slot ulong now long to void
+  bid = get g_wk_bid slot
+  rxlen = get g_c_rxlen bid
+  if lt rxlen 5
+    ret
+  end
+  if ne get g_c_rx mul bid WK_RX_SZ 22
+    wk_send_plain_alert slot 10
+    ret
+  end
+  rlen = wk_rx_u16 bid 3
+  if gt rlen 16640
+    wk_send_plain_alert slot 22
+    ret
+  end
+  if lt rxlen add 5 rlen
+    ret
+  end
+  wk_run_tls_ch slot bid rlen now
+end
+
+fn wk_save_proxy_meta bid ulong to void
+  put g_c_has_proxy bid 1
+  put g_c_pip_u32 bid get g_ev_pip_u32 0
+  pl = get g_ev_pip_len 0
+  put g_c_pip_len bid pl
+  pb = mul bid 24
+  for i ulong pl bound 24
+    put g_c_pip_str add pb i get g_ev_pip_str i
+  end
+end
+
+fn wk_step_proxy slot ulong now long to void
+  line = new uchar 112 0
+  bid = get g_wk_bid slot
+  rxlen = get g_c_rxlen bid
+  base = mul bid WK_RX_SZ
+  lim = rxlen
+  if gt lim 108
+    lim = 108
+  end
+  nl = ulong 999
+  for i ulong lim bound 112
+    if eq get g_c_rx add base i 10
+      nl = i
+      break
+    end
+  end
+  if eq nl 999
+    if ge rxlen 108
+      wk_conn_close slot
+    end
+    ret
+  end
+  ln = add nl 1
+  for j ulong ln bound 112
+    put line j get g_c_rx add base j
+  end
+  put g_ev_has_proxy 0 0
+  if ne ev_parse_proxy_line part line 0 ln ln 0
+    wk_conn_close slot
+    ret
+  end
+  wk_save_proxy_meta bid
+  wk_shift_rx bid ln
+  put g_c_st bid WK_ST_TLS_CH
+  put g_c_t0 bid now
+  if gt get g_c_rxlen bid 0
+    wk_step_tls_ch slot now
+  end
+end
+
+fn wk_handle_read slot ulong now long to void
+  bid = get g_wk_bid slot
+  fd = get g_wk_fd slot
+  rxlen = get g_c_rxlen bid
+  if ge rxlen WK_RX_SZ
+    wk_conn_close slot
+    ret
+  end
+  base = mul bid WK_RX_SZ
+  k = recv fd g_c_rx add base rxlen sub WK_RX_SZ rxlen 0
+  if eq k 0
+    wk_conn_close slot
+    ret
+  end
+  if lt k 0
+    if or eq k -11 eq k -4
+      ret
+    end
+    wk_conn_close slot
+    ret
+  end
+  put g_c_rxlen bid add rxlen ulong k
+  put g_c_t0 bid now
+  st = get g_c_st bid
+  if eq st WK_ST_PROXY
+    wk_step_proxy slot now
+    ret
+  end
+  if eq st WK_ST_TLS_CH
+    wk_step_tls_ch slot now
+    ret
+  end
+  if eq st WK_ST_TLS_CFIN
+    wk_step_tls_cfin slot now
+    ret
+  end
+  if eq st WK_ST_HTTP_RD
+    wk_step_http_records slot now
+    ret
+  end
+end
+
+fn wk_handle_write slot ulong now long to void
+  bid = get g_wk_bid slot
+  st = get g_c_st bid
+  if eq st WK_ST_TLS_SH_WR
+    dr = wk_drain_tx_buf slot
+    if ne dr 0
+      ret
+    end
+    put g_c_st bid WK_ST_TLS_CFIN
+    put g_c_t0 bid now
+    wk_pfd_ev slot 1
+    if gt get g_c_rxlen bid 0
+      wk_step_tls_cfin slot now
+    end
+    ret
+  end
+  if eq st WK_ST_HTTP_WR
+    pr = wk_pump_http_write slot now
+    if eq pr 0
+      if gt get g_c_reqlen bid 0
+        dr2 = wk_try_dispatch_http slot now
+        if ne dr2 0
+          ret
+        end
+      end
+      if gt get g_c_rxlen bid 0
+        wk_step_http_records slot now
+      end
+    end
+    ret
+  end
+  wk_conn_close slot
+end
+
+fn wk_accept_burst lfd int now long to void
+  for b ulong 64
+    if ge get g_wk_st WK_S_NCONNS WK_MAX_CONNS
+      wk_pfd_ev 0 0
+      ret
+    end
+    cfd = accept lfd 526336
+    if lt cfd 0
+      ret
+    end
+    x = sockopt int cfd 6 1 g_ev_one 0 4
+    wk_conn_add int cfd now
+  end
+end
+
+fn wk_dispatch_ready nc ulong nready ulong lfd int now long to void
+  remr = nready
+  lrev = wk_pfd_rev 0
+  if ne lrev 0
+    remr = sub remr 1
+  end
+  i = nc
+  while and gt i 0 gt remr 0 bound 520
+    rev = wk_pfd_rev i
+    if ne rev 0
+      remr = sub remr 1
+      if ne and rev 40 0
+        wk_conn_close i
+      else
+        if ne and rev 4 0
+          wk_handle_write i now
+        else
+          if ne and rev 1 0
+            wk_handle_read i now
+          else
+            if ne and rev 16 0
+              wk_conn_close i
+            end
+          end
+        end
+      end
+    end
+    i = sub i 1
+  end
+  if ne and lrev 1 0
+    wk_accept_burst lfd now
+  end
+end
+
+fn wk_sweep_timeouts now long to void
+  i = get g_wk_st WK_S_NCONNS
+  while gt i 0 bound 520
+    bid = get g_wk_bid i
+    st = get g_c_st bid
+    dt = sub now get g_c_t0 bid
+    kill = false
+    is_hs = false
+    if or eq st WK_ST_PROXY eq st WK_ST_TLS_CH
+      is_hs = true
+    end
+    if or eq st WK_ST_TLS_SH_WR eq st WK_ST_TLS_CFIN
+      is_hs = true
+    end
+    if is_hs
+      if ge dt WK_HS_TMO_NS
+        kill = true
+      end
+    else
+      if ge dt WK_IDLE_TMO_NS
+        kill = true
+      end
+    end
+    if kill
+      wk_conn_close i
+    end
+    i = sub i 1
+  end
+end
+
+fn wk_reap_proxy_children to void
+  st = new uchar 4 0
+  for i ulong 32
+    r = waitpid -1 st 0 4 1
+    if le r 0
+      break
+    end
+  end
+end
+
+fn wk_make_listener port ulong to long
+  fd = socknew 2 526337 0
+  if lt fd 0
+    ret fd
+  end
+  put g_ev_one 0 1
+  r = sockopt int fd 1 2 g_ev_one 0 4
+  x = sockopt int fd 1 15 g_ev_one 0 4
+  x = sockopt int fd 6 1 g_ev_one 0 4
+  for i ulong 16
+    put g_ev_sa i 0
+  end
+  put g_ev_sa 0 2
+  put g_ev_sa 2 uchar shr port 8
+  put g_ev_sa 3 uchar and port 255
+  put g_ev_sa 4 127
+  put g_ev_sa 7 1
+  if eq r 0
+    r = bind int fd g_ev_sa 0 16
+  end
+  if eq r 0
+    r = listen int fd WK_LISTEN_BACKLOG
+  end
+  if ne r 0
+    x = fclose int fd
+    ret r
+  end
+  ret fd
+end
+
+fn wk_run_worker port ulong core ulong ppid long to void
+  wk_pin_cpu core
+  wk_init_tables
+  lfd = wk_make_listener port
+  if lt lfd 0
+    exit 5
+  end
+  put g_wk_st WK_S_LFD ulong lfd
+  put g_wk_fd 0 int lfd
+  wk_pfd_set 0 int lfd 1
+  now = monons
+  put g_wk_time 0 now
+  put g_wk_time 1 now
+  while true bound 9223372036854775807
+    nc = get g_wk_st WK_S_NCONNS
+    tmo = WK_SWEEP_NS
+    nready = pollfds g_wk_pfd 0 mul add nc 1 8 tmo
+    tk = add get g_wk_st WK_S_TICK 1
+    put g_wk_st WK_S_TICK tk
+    if or le nready 0 eq and tk 15 0
+      now = monons
+      put g_wk_time 0 now
+    else
+      now = get g_wk_time 0
+    end
+    if gt nready 0
+      wk_dispatch_ready nc ulong nready int lfd now
+    end
+    if ge sub now get g_wk_time 1 WK_SWEEP_NS
+      put g_wk_time 1 now
+      if and gt ppid 0 ne getppid ppid
+        exit 0
+      end
+      wk_reap_proxy_children
+      if gt get g_wk_st WK_S_NCONNS 0
+        wk_sweep_timeouts now
+      end
+    end
+  end
+end
+
+note ---- Master RL broker / supervisor loop & CLI parser ----
+
+fn wk_master_loop to void
+  last_sweep = monons
+  st = new uchar 4 0
+  while true bound 9223372036854775807
+    for k ulong 16
+      r = waitpid -1 st 0 4 1
+      if le r 0
+        break
+      end
+    end
+    if eq get g_ev_bench 0 1
+      x = sleepns 250000000
+      continue
+    end
+    np = ulong 0
+    rl_pfd_put np get g_rl_lfd 0 1 1001
+    np = add np 1
+    for i ulong EV_RL_MAX_CLI bound 64
+      fd = get g_rl_cli_fd i
+      if ge fd 0
+        rl_pfd_put np fd 1 i
+        np = add np 1
+      end
+    end
+    nr = pollfds g_rl_pfd 0 mul np 8 250000000
+    now = monons
+    if gt nr 0
+      for i ulong np bound 80
+        rev = rl_pfd_rev i
+        if ne rev 0
+          sl = get g_rl_pfd_slot i
+          if eq sl 1001
+            if ne and rev 1 0
+              rl_accept_broker now
+            end
+          else
+            rl_handle_cli_event sl rev now
+          end
+        end
+      end
+    end
+    if ge sub now last_sweep 500000000
+      last_sweep = now
+      rl_sweep_stale now
+    end
+  end
+end
+
+fn ev_arg_eq buf view uchar * n ulong t view uchar * to bool
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 64
+    if ne get buf i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_parse_port s view uchar * n ulong to ulong
+  v = ulong 0
+  for i ulong n bound 16
+    c = get s i
+    if or lt c 48 gt c 57
+      ret 0
+    end
+    v = add mul v 10 ulong sub c 48
+    if gt v 65535
+      ret 0
+    end
+  end
+  ret v
+end
+
+fn ev_parse_mode_arg to ulong
+  am = new uchar 32 0
+  nm = argread 1 am 0 31
+  if le nm 0
+    ret 0
+  end
+  if ev_arg_eq am ulong nm ev_t_m_aienos
+    ret MODE_AIENOS
+  end
+  if ev_arg_eq am ulong nm ev_t_m_apex
+    ret MODE_APEX
+  end
+  if ev_arg_eq am ulong nm ev_t_m_ip
+    ret MODE_INTERPLANE
+  end
+  if ev_arg_eq am ulong nm ev_t_m_hopbot
+    ret MODE_HOPBOT
+  end
+  ret 0
+end
+
+fn ev_load_certs_args to ulong
+  ac = new uchar 256 0
+  ak = new uchar 256 0
+  nc = argread 3 ac 0 255
+  nk = argread 4 ak 0 255
+  if or le nc 0 le nk 0
+    ret 2
+  end
+  if ne ts_load_pem_certs part ac 0 ulong nc 0
+    ret 3
+  end
+  if ne ts_load_pem_key part ak 0 ulong nk 0
+    ret 4
+  end
+  ret 0
+end
+
+fn ev_parse_opt_flags to void
+  af = new uchar 256 0
+  an = new uchar 32 0
+  ac = argcnt
+  i = ulong 5
+  while lt i ulong ac bound 32
+    nf = argread i af 0 255
+    if gt nf 0
+      unf = ulong nf
+      if ev_arg_eq part af 0 unf unf ev_t_arg_noproxy
+        put g_ev_use_proxy 0 0
+      else
+        if ev_arg_eq part af 0 unf unf ev_t_arg_proxy
+          put g_ev_use_proxy 0 1
+        else
+          if ev_arg_eq part af 0 unf unf wk_t_arg_bench
+            put g_ev_bench 0 1
+          else
+            if ev_arg_eq part af 0 unf unf wk_t_arg_cache
+              put g_ev_use_cache 0 1
+            else
+              if ev_arg_eq part af 0 unf unf wk_t_arg_nocache
+                put g_ev_use_cache 0 0
+              else
+                if ev_arg_eq part af 0 unf unf wk_t_arg_workers
+                  if lt add i 1 ulong ac
+                    i = add i 1
+                    nn = argread i an 0 31
+                    if gt nn 0
+                      nw = ev_parse_port part an 0 ulong nn ulong nn
+                      if and ge nw 1 le nw 16
+                        put g_wk_st WK_S_NWRK nw
+                      end
+                    end
+                  end
+                else
+                  if ne get af 0 45
+                    for j ulong unf bound 255
+                      put g_ev_croot j get af j
+                    end
+                    put g_ev_croot_len 0 unf
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+end
+
+fn ev_load_cli_args to ulong
+  ap = new uchar 32 0
+  mode = ev_parse_mode_arg
+  if eq mode 0
+    ret 2
+  end
+  put g_ev_mode 0 mode
+  put g_ev_use_proxy 0 1
+  put g_ev_croot_len 0 0
+  put g_ev_bench 0 0
+  put g_ev_use_cache 0 EV_CACHE_DEFAULT
+  put g_wk_st WK_S_NWRK 4
+  ev_parse_opt_flags
+  np = argread 2 ap 0 31
+  if le np 0
+    ret 2
+  end
+  port = ev_parse_port ap ulong np
+  if lt port 1024
+    ret 2
+  end
+  crc = ev_load_certs_args
+  if ne crc 0
+    ret crc
+  end
+  ret port
+end
+
+fn wk_log_banner port ulong to void
+  am = new uchar 32 0
+  ap = new uchar 32 0
+  nl = new uchar 1 10
+  nm = argread 1 am 0 31
+  np = argread 2 ap 0 31
+  x = write 2 ev_t_listen 0 len ev_t_listen
+  x = write 2 am 0 ulong nm
+  x = write 2 ev_t_listen_p 0 len ev_t_listen_p
+  x = write 2 ap 0 ulong np
+  if eq get g_ev_bench 0 1
+    x = write 2 wk_t_msg_b 0 len wk_t_msg_b
+  end
+  if eq get g_ev_use_cache 0 1
+    x = write 2 wk_t_msg_c 0 len wk_t_msg_c
+  end
+  x = write 2 nl 0 1
+end
+
+fn main to int
+  wk_raise_nofile
+  if lt argcnt 5
+    x = write 2 ev_t_usage 0 len ev_t_usage
+    ret 2
+  end
+  port = ev_load_cli_args
+  if lt port 1024
+    if or eq port 3 eq port 4
+      x = write 2 ev_t_err_cert 0 len ev_t_err_cert
+    else
+      x = write 2 ev_t_usage 0 len ev_t_usage
+    end
+    ret int port
+  end
+  if eq get g_ev_bench 0 0
+    if lt rl_init_broker 0
+      x = write 2 ev_t_err_bind 0 len ev_t_err_bind
+      ret 5
+    end
+  else
+    put g_rl_lfd 0 -1
+  end
+  nwrk = get g_wk_st WK_S_NWRK
+  if and eq nwrk 1 eq get g_ev_bench 0 1
+    wk_log_banner port
+    wk_run_worker port 0 0
+    ret 0
+  end
+  mpid = getpid
+  for w ulong nwrk bound 16
+    pid = fork
+    if eq pid 0
+      if ge get g_rl_lfd 0 0
+        x = fclose get g_rl_lfd 0
+        put g_rl_lfd 0 -1
+      end
+      wk_run_worker port w mpid
+      exit 0
+    end
+  end
+  wk_log_banner port
+  wk_master_loop
+  ret 0
+end

@@ -1,0 +1,607 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/hopbot_edge.om: Pure seeded-OM-2 TLS 1.3 Static O_NOFOLLOW Edge Server (hopbot.org sandbox)
+
+global g_he_root uchar 256
+global g_he_rlen ulong 2
+global g_he_path uchar 512
+global g_he_one uchar 4
+global g_he_sa uchar 16
+global g_he_req uchar 4096
+global g_he_hdr uchar 1024
+
+text he_t_200 "HTTP/1.1 200 OK"
+text he_t_302 "HTTP/1.1 302 Found"
+text he_t_400 "HTTP/1.1 400 Bad Request"
+text he_t_403 "HTTP/1.1 403 Forbidden"
+text he_t_405 "HTTP/1.1 405 Method Not Allowed"
+text he_t_allow "Allow: GET, HEAD"
+text he_t_srv "Server: omega-edge-tls"
+text he_t_hsts "Strict-Transport-Security: max-age=31536000"
+text he_t_nosniff "X-Content-Type-Options: nosniff"
+text he_t_ref "Referrer-Policy: no-referrer"
+text he_t_xfo "X-Frame-Options: DENY"
+text he_t_csp "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+text he_t_ct_html "Content-Type: text/html; charset=utf-8"
+text he_t_ct_css "Content-Type: text/css; charset=utf-8"
+text he_t_ct_js "Content-Type: application/javascript; charset=utf-8"
+text he_t_ct_json "Content-Type: application/json; charset=utf-8"
+text he_t_ct_txt "Content-Type: text/plain; charset=utf-8"
+text he_t_ct_xml "Content-Type: application/xml; charset=utf-8"
+text he_t_ct_png "Content-Type: image/png"
+text he_t_ct_svg "Content-Type: image/svg+xml"
+text he_t_ct_bin "Content-Type: application/octet-stream"
+text he_t_cl "Content-Length: "
+text he_t_conn_cl "Connection: close"
+text he_t_loc_ip "Location: https://interplane.io/drakestapleton/hop"
+text he_t_idx "index.html"
+text he_t_b400 "400 Bad Request\n"
+text he_t_b403 "403 Forbidden\n"
+text he_t_b405 "405 Method Not Allowed\n"
+text he_t_b302 "Redirecting to https://interplane.io/drakestapleton/hop\n"
+text he_t_listen "omega-edge-tls: listening TLS 1.3 on 127.0.0.1:"
+text he_t_usage "usage: omega-edge-tls <port> <cert.pem> <key.pem> <docroot>\n"
+text he_t_err_cert "omega-edge-tls: failed to load cert/key PEM\n"
+text he_t_err_bind "omega-edge-tls: bind/listen failed\n"
+
+fn he_hb_crlf p ulong to ulong
+  if lt add p 1 1024
+    put g_he_hdr p 13
+    put g_he_hdr add p 1 10
+    ret add p 2
+  end
+  ret p
+end
+
+fn he_hb_txt p ulong t view uchar * to ulong
+  n = len t
+  for i ulong n bound 512
+    if lt add p i 1024
+      put g_he_hdr add p i get t i
+    end
+  end
+  ret add p n
+end
+
+fn he_hb_ln p ulong t view uchar * to ulong
+  q = he_hb_txt p t
+  ret he_hb_crlf q
+end
+
+fn he_hb_sec p0 ulong to ulong
+  p = he_hb_ln p0 he_t_srv
+  p = he_hb_ln p he_t_hsts
+  p = he_hb_ln p he_t_nosniff
+  p = he_hb_ln p he_t_ref
+  p = he_hb_ln p he_t_xfo
+  ret he_hb_ln p he_t_csp
+end
+
+fn he_hb_u64 p0 ulong v ulong to ulong
+  d = new uchar 24 0
+  k = ulong 24
+  n = v
+  if eq n 0
+    if lt p0 1024
+      put g_he_hdr p0 48
+    end
+    ret add p0 1
+  end
+  while gt n 0 bound 24
+    k = sub k 1
+    put d k uchar add 48 rem n 10
+    n = div n 10
+  end
+  p = p0
+  while lt k 24 bound 24
+    if lt p 1024
+      put g_he_hdr p get d k
+      p = add p 1
+    end
+    k = add k 1
+  end
+  ret p
+end
+
+fn he_send_hdr_buf n ulong to ulong
+  loc = new uchar 1024 0
+  for i ulong n bound 1024
+    put loc i get g_he_hdr i
+  end
+  ret ts_app_write part loc 0 n
+end
+
+fn he_send_small st view uchar * body view uchar * add_allow ulong to ulong
+  p = he_hb_ln 0 st
+  if eq add_allow 1
+    p = he_hb_ln p he_t_allow
+  end
+  p = he_hb_sec p
+  p = he_hb_ln p he_t_ct_txt
+  p = he_hb_txt p he_t_cl
+  p = he_hb_u64 p len body
+  p = he_hb_crlf p
+  p = he_hb_ln p he_t_conn_cl
+  p = he_hb_crlf p
+  if ne he_send_hdr_buf p 0
+    ret 1
+  end
+  ret ts_app_write body
+end
+
+fn he_send_302 to ulong
+  p = he_hb_ln 0 he_t_302
+  p = he_hb_sec p
+  p = he_hb_ln p he_t_loc_ip
+  p = he_hb_ln p he_t_ct_txt
+  p = he_hb_txt p he_t_cl
+  p = he_hb_u64 p len he_t_b302
+  p = he_hb_crlf p
+  p = he_hb_ln p he_t_conn_cl
+  p = he_hb_crlf p
+  if ne he_send_hdr_buf p 0
+    ret 1
+  end
+  ret ts_app_write he_t_b302
+end
+
+fn he_fsize fd int to long
+  sb = new uchar 128 0
+  if ne fstat fd sb 0 128 0
+    ret -1
+  end
+  mode = ulong 0
+  for i ulong 4
+    mode = or mode shl ulong get sb add 16 i mul i 8
+  end
+  if ne and mode 61440 32768
+    ret -1
+  end
+  sz = ulong 0
+  for i ulong 8
+    sz = or sz shl ulong get sb add 48 i mul i 8
+  end
+  ret bitcast long sz
+end
+
+fn he_ends4 plen ulong a uchar b uchar c uchar d uchar to bool
+  if lt plen 4
+    ret false
+  end
+  if ne ts_lower get g_he_path sub plen 4 a
+    ret false
+  end
+  if ne ts_lower get g_he_path sub plen 3 b
+    ret false
+  end
+  if ne ts_lower get g_he_path sub plen 2 c
+    ret false
+  end
+  if ne ts_lower get g_he_path sub plen 1 d
+    ret false
+  end
+  ret true
+end
+
+fn he_ends3 plen ulong a uchar b uchar c uchar to bool
+  if lt plen 3
+    ret false
+  end
+  if ne ts_lower get g_he_path sub plen 3 a
+    ret false
+  end
+  if ne ts_lower get g_he_path sub plen 2 b
+    ret false
+  end
+  if ne ts_lower get g_he_path sub plen 1 c
+    ret false
+  end
+  ret true
+end
+
+fn he_put_mime p ulong plen ulong to ulong
+  if he_ends4 plen 104 116 109 108
+    ret he_hb_ln p he_t_ct_html
+  end
+  if he_ends4 plen 46 99 115 115
+    ret he_hb_ln p he_t_ct_css
+  end
+  if he_ends3 plen 46 106 115
+    ret he_hb_ln p he_t_ct_js
+  end
+  if he_ends4 plen 106 115 111 110
+    ret he_hb_ln p he_t_ct_json
+  end
+  if he_ends4 plen 46 112 110 103
+    ret he_hb_ln p he_t_ct_png
+  end
+  if he_ends4 plen 46 115 118 103
+    ret he_hb_ln p he_t_ct_svg
+  end
+  if he_ends4 plen 46 120 109 108
+    ret he_hb_ln p he_t_ct_xml
+  end
+  if or he_ends4 plen 46 116 120 116 he_ends3 plen 46 115 104
+    ret he_hb_ln p he_t_ct_txt
+  end
+  ret he_hb_ln p he_t_ct_bin
+end
+
+fn he_path_safe u0 ulong u1 ulong to ulong
+  if or le u1 u0 gt sub u1 u0 240
+    ret 0
+  end
+  if ne get g_he_req u0 47
+    ret 0
+  end
+  i = u0
+  while lt i u1 bound 256
+    c = get g_he_req i
+    if or lt c 33 or gt c 126 or eq c 92 eq c 63
+      ret 0
+    end
+    if eq c 46
+      if lt add i 1 u1
+        if eq get g_he_req add i 1 46
+          ret 2
+        end
+      end
+      if gt i u0
+        if eq get g_he_req sub i 1 47
+          ret 2
+        end
+      end
+    end
+    if eq c 37
+      ret 2
+    end
+    i = add i 1
+  end
+  ret 1
+end
+
+fn he_build_fspath u0 ulong u1 ulong add_idx ulong to ulong
+  rl = get g_he_rlen 0
+  p = ulong 0
+  for i ulong rl bound 256
+    put g_he_path p get g_he_root i
+    p = add p 1
+  end
+  for i ulong sub u1 u0 bound 256
+    put g_he_path p get g_he_req add u0 i
+    p = add p 1
+  end
+  if eq add_idx 1
+    if ne get g_he_path sub p 1 47
+      put g_he_path p 47
+      p = add p 1
+    end
+    for i ulong len he_t_idx bound 16
+      put g_he_path p get he_t_idx i
+      p = add p 1
+    end
+  end
+  ret p
+end
+
+fn he_open_static u0 ulong u1 ulong out_meta edit ulong 2 to long
+  is_dir = eq get g_he_req sub u1 1 47
+  plen = ulong 0
+  fd = long -1
+  fsize = long -1
+  if not is_dir
+    plen = he_build_fspath u0 u1 0
+    fd = fopen g_he_path 0 plen 559104 0
+    if ge fd 0
+      fsize = he_fsize int fd
+      if lt fsize 0
+        x = fclose int fd
+        fd = -1
+      end
+    end
+  end
+  if lt fd 0
+    plen = he_build_fspath u0 u1 1
+    fd = fopen g_he_path 0 plen 559104 0
+    if ge fd 0
+      fsize = he_fsize int fd
+      if lt fsize 0
+        x = fclose int fd
+        fd = -1
+      end
+    end
+  end
+  if lt fd 0
+    ret -1
+  end
+  put out_meta 0 plen
+  put out_meta 1 ulong fsize
+  ret fd
+end
+
+fn he_stream_fd fd int left0 ulong to ulong
+  chunk = new uchar 16000 0
+  left = left0
+  while gt left 0 bound 4096
+    want = left
+    if gt want 16000
+      want = 16000
+    end
+    k = read fd chunk 0 want
+    if le k 0
+      ret 2
+    end
+    if ne ts_app_write part chunk 0 ulong k 0
+      ret 3
+    end
+    left = sub left ulong k
+  end
+  ret 0
+end
+
+fn he_serve_file u0 ulong u1 ulong is_head ulong to ulong
+  meta = new ulong 2 0
+  fd = he_open_static u0 u1 meta
+  if lt fd 0
+    ret he_send_302
+  end
+  p = he_hb_ln 0 he_t_200
+  p = he_hb_sec p
+  p = he_put_mime p get meta 0
+  p = he_hb_txt p he_t_cl
+  p = he_hb_u64 p get meta 1
+  p = he_hb_crlf p
+  p = he_hb_ln p he_t_conn_cl
+  p = he_hb_crlf p
+  if ne he_send_hdr_buf p 0
+    x = fclose int fd
+    ret 1
+  end
+  rc = ulong 0
+  if eq is_head 0
+    rc = he_stream_fd int fd get meta 1
+  end
+  x = fclose int fd
+  ret rc
+end
+
+fn he_find_hdr_end rlen ulong to ulong
+  if lt rlen 4
+    ret 0
+  end
+  lim = sub rlen 3
+  i = ulong 0
+  while lt i lim bound 4096
+    if eq get g_he_req i 13
+      if eq get g_he_req add i 1 10
+        if eq get g_he_req add i 2 13
+          if eq get g_he_req add i 3 10
+            ret add i 4
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn he_parse_method sp1 ulong to ulong
+  if eq sp1 3
+    if and eq get g_he_req 0 71 and eq get g_he_req 1 69 eq get g_he_req 2 84
+      ret 1
+    end
+  end
+  if eq sp1 4
+    if and eq get g_he_req 0 72 and eq get g_he_req 1 69 and eq get g_he_req 2 65 eq get g_he_req 3 68
+      ret 2
+    end
+  end
+  ret 0
+end
+
+fn he_read_http_hdr to ulong
+  rlen = ulong 0
+  hend = ulong 0
+  chunk = new uchar 2048 0
+  while lt rlen 4096 bound 64
+    k = ts_app_read chunk 2048
+    if le k 0
+      ret 0
+    end
+    uk = ulong k
+    if gt add rlen uk 4096
+      x = he_send_small he_t_400 he_t_b400 0
+      ret 0
+    end
+    for i ulong uk bound 2048
+      put g_he_req add rlen i get chunk i
+    end
+    rlen = add rlen uk
+    hend = he_find_hdr_end rlen
+    if gt hend 0
+      ret hend
+    end
+  end
+  ret 0
+end
+
+fn he_handle_one_req to ulong
+  hend = he_read_http_hdr
+  if eq hend 0
+    ret 0
+  end
+  eol = ulong 0
+  while lt eol hend bound 4096
+    if eq get g_he_req eol 13
+      break
+    end
+    eol = add eol 1
+  end
+  if lt eol 14
+    x = he_send_small he_t_400 he_t_b400 0
+    ret 0
+  end
+  sp1 = ulong 0
+  while lt sp1 eol bound 16
+    if eq get g_he_req sp1 32
+      break
+    end
+    sp1 = add sp1 1
+  end
+  mcode = he_parse_method sp1
+  if eq mcode 0
+    x = he_send_small he_t_405 he_t_b405 1
+    ret 0
+  end
+  u0 = add sp1 1
+  u1 = u0
+  while lt u1 eol bound 512
+    if eq get g_he_req u1 32
+      break
+    end
+    u1 = add u1 1
+  end
+  q1 = u0
+  while lt q1 u1 bound 512
+    if eq get g_he_req q1 63
+      break
+    end
+    q1 = add q1 1
+  end
+  ps = he_path_safe u0 q1
+  if eq ps 0
+    x = he_send_small he_t_400 he_t_b400 0
+    ret 0
+  end
+  if eq ps 2
+    x = he_send_small he_t_403 he_t_b403 0
+    ret 0
+  end
+  head_f = ulong 0
+  if eq mcode 2
+    head_f = 1
+  end
+  x = he_serve_file u0 q1 head_f
+  ret 0
+end
+
+fn he_make_listener port ulong to long
+  fd = socknew 2 526337 0
+  if lt fd 0
+    ret fd
+  end
+  put g_he_one 0 1
+  r = sockopt int fd 1 2 g_he_one 0 4
+  x = sockopt int fd 1 15 g_he_one 0 4
+  x = sockopt int fd 6 1 g_he_one 0 4
+  for i ulong 16
+    put g_he_sa i 0
+  end
+  put g_he_sa 0 2
+  put g_he_sa 2 uchar shr port 8
+  put g_he_sa 3 uchar and port 255
+  put g_he_sa 4 127
+  put g_he_sa 7 1
+  if eq r 0
+    r = bind int fd g_he_sa 0 16
+  end
+  if eq r 0
+    r = listen int fd 128
+  end
+  if ne r 0
+    x = fclose int fd
+    ret r
+  end
+  ret fd
+end
+
+fn he_parse_port s view uchar * n ulong to ulong
+  v = ulong 0
+  for i ulong n bound 16
+    c = get s i
+    if or lt c 48 gt c 57
+      ret 0
+    end
+    v = add mul v 10 ulong sub c 48
+    if gt v 65535
+      ret 0
+    end
+  end
+  ret v
+end
+
+fn he_load_args to ulong
+  ac = new uchar 256 0
+  ak = new uchar 256 0
+  ar = new uchar 256 0
+  nc = argread 2 ac 0 255
+  nk = argread 3 ak 0 255
+  nr = argread 4 ar 0 255
+  if or le nc 0 or le nk 0 le nr 0
+    ret 2
+  end
+  for i ulong ulong nr bound 255
+    put g_he_root i get ar i
+  end
+  put g_he_rlen 0 ulong nr
+  if ne ts_load_pem_certs part ac 0 ulong nc 0
+    ret 3
+  end
+  if ne ts_load_pem_key part ak 0 ulong nk 0
+    ret 4
+  end
+  ret 0
+end
+
+fn he_serve_loop lfd int to void
+  while true bound 9223372036854775807
+    w = waitio lfd 1 1000000000
+    if le w 0
+      continue
+    end
+    cfd = accept lfd 526336
+    if lt cfd 0
+      continue
+    end
+    x = sockopt int cfd 6 1 g_he_one 0 4
+    if eq ts_accept_handshake int cfd 0
+      k = he_handle_one_req
+      ts_close_notify
+    end
+    x = fclose int cfd
+  end
+end
+
+fn main to int
+  ap = new uchar 32 0
+  nl = new uchar 1 10
+  if lt argcnt 5
+    x = write 2 he_t_usage 0 len he_t_usage
+    ret 2
+  end
+  np = argread 1 ap 0 31
+  if le np 0
+    x = write 2 he_t_usage 0 len he_t_usage
+    ret 2
+  end
+  port = he_parse_port ap ulong np
+  if lt port 1024
+    x = write 2 he_t_usage 0 len he_t_usage
+    ret 2
+  end
+  rc = he_load_args
+  if ne rc 0
+    x = write 2 he_t_err_cert 0 len he_t_err_cert
+    ret int rc
+  end
+  lfd = he_make_listener port
+  if lt lfd 0
+    x = write 2 he_t_err_bind 0 len he_t_err_bind
+    ret 5
+  end
+  x = write 2 he_t_listen 0 len he_t_listen
+  x = write 2 ap 0 ulong np
+  x = write 2 nl 0 1
+  he_serve_loop int lfd
+  ret 0
+end

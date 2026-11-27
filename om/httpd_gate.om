@@ -1,0 +1,746 @@
+note SPDX-License-Identifier: Apache-2.0
+note httpd_gate.om: pure seeded OM-2 adversarial & functional verification gate for omega-httpd
+note Runs 9 live TCP + cryptographic tests against a running omega-httpd instance:
+note   G1: FIPS 180-4 SHA-256 KAT ("", "abc") + live /proof cryptographic receipt verification
+note   G2: TechEmpower /plaintext, /json, /health, HTTP/1.1 Keep-Alive (10x reuse), Pipelining (4x), HEAD, 404, 405
+note   G3: Test A - 64 KB Oversized Header Bomb (CWE-770 / CWE-400 / CWE-119) -> 431
+note   G4: Test B - Slowloris 32 Half-Open Drip Attack (CWE-400 / CWE-770) -> live 200 OK during attack + 408 eviction
+note   G5: Test C1 - Path Traversal (CWE-22: /../../etc/passwd, /%2e%2e/etc/passwd, backslash) -> 400
+note   G6: Test C2 - Null-Byte & Control-Byte Injection (CWE-158 / CWE-20) -> 400
+note   G7: Test E - HTTP Request Smuggling (CWE-444: CL.TE, dup CL, bare LF, space-before-colon) -> 400
+note   G8: Test D - Connection Storm (CWE-400 / CWE-772: 1,000 rapid connect/reset bursts) -> 0 crash, immediate 200 OK
+note   G9: Post-Attack Zero-Corruption Proof (/plaintext, /json, monotonic /proof SHA-256 seq)
+note Build: { printf 'om2\n'; cat om/sha256.om om/httpd_gate.om; } | omc > bin/httpd-gate
+
+const G_DEF_PORT ulong 18701
+const G_IO_TMO long 3000000000
+
+global g_addr uchar 16
+global g_tx uchar 70000
+global g_rx uchar 8192
+global g_arg uchar 32
+global g_slow int 32
+global g_st ulong 16
+global g_hex uchar 64
+global g_ln uchar 128
+
+text t_kat0 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+text t_kat_abc "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+text t_abc "abc"
+
+text t_200 "HTTP/1.1 200 OK"
+text t_400 "HTTP/1.1 400 Bad Request"
+text t_404 "HTTP/1.1 404 Not Found"
+text t_405 "HTTP/1.1 405 Method Not Allowed"
+text t_408 "HTTP/1.1 408 Request Timeout"
+text t_431 "HTTP/1.1 431 Request Header Fields Too Large"
+
+text t_b_plain "Hello, World!"
+text t_b_json "{\"message\":\"Hello, World!\"}"
+text t_proof_req "GET /proof HTTP/1.1"
+text t_sha_key "\"sha256\":\""
+text t_seq_key "\",\"seq\":"
+text t_root_leak "root:"
+
+text t_g1 "PASS G1 fips180-4-sha256-kat + live /proof cryptographic receipt\n"
+text t_g2 "PASS G2 plaintext + json + keep-alive(10x) + pipeline(4x) + HEAD + 404 + 405\n"
+text t_g3 "PASS G3 test-A 64KB-header-bomb -> 431 (CWE-770/CWE-400/CWE-119)\n"
+text t_g4 "PASS G4 test-B slowloris-32-drip -> live 200 OK + 408 eviction (CWE-400/CWE-770)\n"
+text t_g5 "PASS G5 test-C1 path-traversal (../, %2e%2e, \\) -> 400 zero leak (CWE-22)\n"
+text t_g6 "PASS G6 test-C2 null-byte + malformed-http -> 400 (CWE-158/CWE-20)\n"
+text t_g7 "PASS G7 test-E http-request-smuggling (CL.TE, dup-CL, bare-LF, sp-colon) -> 400 (CWE-444)\n"
+text t_g8 "PASS G8 test-D connection-storm 1000x reset bursts -> 0 crash + 200 OK (CWE-400/CWE-772)\n"
+text t_g9 "PASS G9 post-attack zero-corruption proof (exact bodies + monotonic /proof SHA-256)\n"
+text t_pass_all "GATE PASS gates=9 pass=9 fail=0\n"
+text t_fail_pre "GATE FAIL code="
+
+text t_q_plain "GET /plaintext HTTP/1.1"
+text t_q_json "GET /json HTTP/1.1"
+text t_q_head "HEAD /json HTTP/1.1"
+text t_q_health "GET /health HTTP/1.1"
+text t_q_404 "GET /nonexistent HTTP/1.1"
+text t_q_405 "POST /json HTTP/1.1"
+text t_q_trav1 "GET /../../etc/passwd HTTP/1.1"
+text t_q_trav2 "GET /%2e%2e/etc/passwd HTTP/1.1"
+text t_q_trav3 "GET /\\etc\\passwd HTTP/1.1"
+text t_h_host "Host: 127.0.0.1"
+text t_h_clse "Connection: close"
+text t_h_ka "Connection: keep-alive"
+text t_h_te "Transfer-Encoding: chunked"
+text t_h_cl0 "Content-Length: 0"
+text t_h_spcol "Host : 127.0.0.1"
+text t_h_drip "X-Slowloris: "
+
+fn fail_gate code ulong to void
+  x = write 1 t_fail_pre 0 len t_fail_pre
+  d = new uchar 16 0
+  k = ulong 16
+  n = code
+  if eq n 0
+    k = 15
+    put d 15 48
+  else
+    while gt n 0 bound 16
+      k = sub k 1
+      put d k uchar add 48 rem n 10
+      n = div n 10
+    end
+  end
+  x = write 1 d k sub 16 k
+  nl = new uchar 1 10
+  x = write 1 nl 0 1
+  exit int code
+end
+
+fn parse_port to ulong
+  if le argcnt 1
+    ret G_DEF_PORT
+  end
+  n = argread 1 g_arg 0 31
+  if le n 0
+    ret G_DEF_PORT
+  end
+  v = ulong 0
+  for i ulong ulong n bound 16
+    c = get g_arg i
+    if or lt c 48 gt c 57
+      ret G_DEF_PORT
+    end
+    v = add mul v 10 ulong sub c 48
+  end
+  ret v
+end
+
+fn set_addr port ulong to void
+  for i ulong 16
+    put g_addr i 0
+  end
+  put g_addr 0 2
+  put g_addr 2 uchar shr port 8
+  put g_addr 3 uchar and port 255
+  put g_addr 4 127
+  put g_addr 7 1
+end
+
+fn tcp_connect to int
+  fd = socknew 2 524289 0
+  if lt fd 0
+    ret -1
+  end
+  r = connect int fd g_addr 0 16
+  if lt r 0
+    x = fclose int fd
+    ret -1
+  end
+  ret int fd
+end
+
+fn tx_reset to void
+  put g_st 0 0
+end
+
+fn tx_b c uchar to void
+  p = get g_st 0
+  if lt p 70000
+    put g_tx p c
+    put g_st 0 add p 1
+  end
+end
+
+fn tx_txt s view uchar * to void
+  for i ulong len s bound 256
+    tx_b get s i
+  end
+end
+
+fn tx_crlf to void
+  tx_b 13
+  tx_b 10
+end
+
+fn send_all fd int n ulong to bool
+  off = ulong 0
+  while lt off n bound 4096
+    w = send fd g_tx off sub n off 0
+    if le w 0
+      if or eq w -4 eq w -11
+        continue
+      end
+      ret false
+    end
+    off = add off ulong w
+  end
+  ret true
+end
+
+fn recv_some fd int tmo long to ulong
+  w = waitio fd 1 tmo
+  if le w 0
+    ret 0
+  end
+  r = recv fd g_rx 0 8192 0
+  if le r 0
+    ret 0
+  end
+  ret ulong r
+end
+
+fn recv_until_eof fd int to ulong
+  tot = ulong 0
+  for it ulong 256 bound 256
+    if ge tot 8192
+      ret tot
+    end
+    w = waitio fd 1 G_IO_TMO
+    if le w 0
+      ret tot
+    end
+    r = recv fd g_rx tot sub 8192 tot 0
+    if le r 0
+      ret tot
+    end
+    tot = add tot ulong r
+  end
+  ret tot
+end
+
+fn rx_starts off ulong n ulong pat view uchar * to bool
+  pl = len pat
+  if lt n add off pl
+    ret false
+  end
+  for i ulong pl bound 128
+    if ne get g_rx add off i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn rx_find n ulong pat view uchar * to ulong
+  pl = len pat
+  if lt n pl
+    ret 999999
+  end
+  lim = add sub n pl 1
+  for i ulong lim bound 8192
+    ok = true
+    for j ulong pl bound 128
+      if ne get g_rx add i j get pat j
+        ok = false
+        break
+      end
+    end
+    if ok
+      ret i
+    end
+  end
+  ret 999999
+end
+
+fn sha_hex_eq expected view uchar * to bool
+  for i ulong 32
+    b = uint get sh_dig i
+    c1 = sh_hexd shr b 4
+    c2 = sh_hexd and b 15
+    if ne c1 get expected mul i 2
+      ret false
+    end
+    if ne c2 get expected add mul i 2 1
+      ret false
+    end
+  end
+  ret true
+end
+
+fn proof_hash_seq d0 ulong dl ulong to void
+  m = ulong 0
+  for i ulong len t_proof_req bound 64
+    put sh_dat m get t_proof_req i
+    m = add m 1
+  end
+  put sh_dat m 124
+  m = add m 1
+  for i ulong dl bound 24
+    put sh_dat m get g_rx add d0 i
+    m = add m 1
+  end
+  sh_all m
+end
+
+fn proof_check_hex h0 ulong to bool
+  for i ulong 32
+    b = uint get sh_dig i
+    c1 = sh_hexd shr b 4
+    c2 = sh_hexd and b 15
+    if ne c1 get g_rx add h0 mul i 2
+      ret false
+    end
+    if ne c2 get g_rx add h0 add mul i 2 1
+      ret false
+    end
+  end
+  ret true
+end
+
+note verify_proof_resp: checks 200 OK, parses sha256 + seq, independently recomputes FIPS 180-4 SHA-256.
+note Returns parsed seq (>0) or 0 on failure.
+fn verify_proof_resp n ulong to ulong
+  if not rx_starts 0 n t_200
+    ret 0
+  end
+  spos = rx_find n t_sha_key
+  if ge spos 999999
+    ret 0
+  end
+  h0 = add spos len t_sha_key
+  if gt add h0 64 n
+    ret 0
+  end
+  qpos = rx_find n t_seq_key
+  if ge qpos 999999
+    ret 0
+  end
+  d0 = add qpos len t_seq_key
+  seq = ulong 0
+  dl = ulong 0
+  while lt add d0 dl n bound 24
+    c = get g_rx add d0 dl
+    if or lt c 48 gt c 57
+      break
+    end
+    seq = add mul seq 10 ulong sub c 48
+    dl = add dl 1
+  end
+  if or eq dl 0 eq seq 0
+    ret 0
+  end
+  proof_hash_seq d0 dl
+  if not proof_check_hex h0
+    ret 0
+  end
+  ret seq
+end
+
+fn req_simple rl view uchar * extra_close bool to ulong
+  fd = tcp_connect
+  if lt fd 0
+    ret 0
+  end
+  tx_reset
+  tx_txt rl
+  tx_crlf
+  tx_txt t_h_host
+  tx_crlf
+  if extra_close
+    tx_txt t_h_clse
+    tx_crlf
+  end
+  tx_crlf
+  if not send_all fd get g_st 0
+    x = fclose fd
+    ret 0
+  end
+  n = recv_until_eof fd
+  x = fclose fd
+  ret n
+end
+
+fn gate_g1 to void
+  sh_all 0
+  if not sha_hex_eq t_kat0
+    fail_gate 11
+  end
+  for i ulong len t_abc
+    put sh_dat i get t_abc i
+  end
+  sh_all len t_abc
+  if not sha_hex_eq t_kat_abc
+    fail_gate 12
+  end
+  n = req_simple t_proof_req true
+  seq = verify_proof_resp n
+  if eq seq 0
+    fail_gate 13
+  end
+  put g_st 5 seq
+  x = write 1 t_g1 0 len t_g1
+end
+
+fn gate_g2 to void
+  n = req_simple t_q_plain true
+  if not rx_starts 0 n t_200
+    fail_gate 21
+  end
+  if ge rx_find n t_b_plain 999999
+    fail_gate 22
+  end
+  n = req_simple t_q_json true
+  if not rx_starts 0 n t_200
+    fail_gate 23
+  end
+  if ge rx_find n t_b_json 999999
+    fail_gate 24
+  end
+  n = req_simple t_q_head true
+  if not rx_starts 0 n t_200
+    fail_gate 25
+  end
+  if lt rx_find n t_b_json 999999
+    fail_gate 26
+  end
+  n = req_simple t_q_404 true
+  if not rx_starts 0 n t_404
+    fail_gate 27
+  end
+  n = req_simple t_q_405 true
+  if not rx_starts 0 n t_405
+    fail_gate 28
+  end
+  note HTTP/1.1 Keep-Alive: 10 requests on ONE single TCP socket
+  fd = tcp_connect
+  if lt fd 0
+    fail_gate 29
+  end
+  tx_reset
+  tx_txt t_q_json
+  tx_crlf
+  tx_txt t_h_host
+  tx_crlf
+  tx_txt t_h_ka
+  tx_crlf
+  tx_crlf
+  rqlen = get g_st 0
+  for r ulong 10 bound 10
+    if not send_all fd rqlen
+      x = fclose fd
+      fail_gate 30
+    end
+    got = recv_some fd G_IO_TMO
+    if not rx_starts 0 got t_200
+      x = fclose fd
+      fail_gate 31
+    end
+    if ge rx_find got t_b_json 999999
+      x = fclose fd
+      fail_gate 32
+    end
+  end
+  note HTTP/1.1 Pipelining: 4 back-to-back requests in ONE send
+  tx_reset
+  for r ulong 4
+    tx_txt t_q_plain
+    tx_crlf
+    tx_txt t_h_host
+    tx_crlf
+    tx_crlf
+  end
+  if not send_all fd get g_st 0
+    x = fclose fd
+    fail_gate 33
+  end
+  tot = ulong 0
+  for it ulong 16 bound 16
+    w = waitio fd 1 500000000
+    if le w 0
+      break
+    end
+    k = recv fd g_rx tot sub 8192 tot 0
+    if le k 0
+      break
+    end
+    tot = add tot ulong k
+    if ge tot 400
+      break
+    end
+  end
+  x = fclose fd
+  if lt tot 400
+    fail_gate 34
+  end
+  x = write 1 t_g2 0 len t_g2
+end
+
+fn gate_g3_bomb to void
+  fd = tcp_connect
+  if lt fd 0
+    fail_gate 41
+  end
+  tx_reset
+  tx_txt t_q_json
+  tx_crlf
+  tx_txt t_h_drip
+  for i ulong 65536 bound 65536
+    tx_b 65
+  end
+  note Server may close early after sending 431 as soon as 4096 bytes arrive; ignore EPIPE on tail send
+  off = ulong 0
+  tot = get g_st 0
+  while lt off tot bound 128
+    chunk = sub tot off
+    if gt chunk 4096
+      chunk = 4096
+    end
+    w = send fd g_tx off chunk 0
+    if le w 0
+      break
+    end
+    off = add off ulong w
+  end
+  n = recv_until_eof fd
+  x = fclose fd
+  if not rx_starts 0 n t_431
+    fail_gate 42
+  end
+  n2 = req_simple t_q_json true
+  if not rx_starts 0 n2 t_200
+    fail_gate 43
+  end
+  x = write 1 t_g3 0 len t_g3
+end
+
+fn gate_g4_slowloris to void
+  tx_reset
+  tx_txt t_q_json
+  tx_crlf
+  tx_txt t_h_drip
+  tx_b 97
+  dlen = get g_st 0
+  for i ulong 32 bound 32
+    sfd = tcp_connect
+    if lt sfd 0
+      fail_gate 51
+    end
+    put g_slow i sfd
+    if not send_all sfd dlen
+      fail_gate 52
+    end
+  end
+  note Healthy client MUST still get 200 OK immediately DURING the 32-socket Slowloris attack
+  n = req_simple t_q_json true
+  if not rx_starts 0 n t_200
+    fail_gate 53
+  end
+  if ge rx_find n t_b_json 999999
+    fail_gate 54
+  end
+  note Wait 2.4s (> 2.0s HDR_TMO_NS) and verify server evicted Slowloris sockets with 408
+  x = sleepns 2400000000
+  evicted = ulong 0
+  for i ulong 32 bound 32
+    sfd = get g_slow i
+    got = recv_some sfd 500000000
+    if gt got 0
+      if rx_starts 0 got t_408
+        evicted = add evicted 1
+      end
+    end
+    x = fclose sfd
+  end
+  if lt evicted 32
+    fail_gate 55
+  end
+  x = write 1 t_g4 0 len t_g4
+end
+
+fn gate_g5_traversal to void
+  n = req_simple t_q_trav1 true
+  if not rx_starts 0 n t_400
+    fail_gate 61
+  end
+  if lt rx_find n t_root_leak 999999
+    fail_gate 62
+  end
+  n = req_simple t_q_trav2 true
+  if not rx_starts 0 n t_400
+    fail_gate 63
+  end
+  n = req_simple t_q_trav3 true
+  if not rx_starts 0 n t_400
+    fail_gate 64
+  end
+  x = write 1 t_g5 0 len t_g5
+end
+
+fn gate_g6_null_malformed to void
+  fd = tcp_connect
+  if lt fd 0
+    fail_gate 71
+  end
+  tx_reset
+  tx_txt t_q_json
+  put g_tx 9 0
+  tx_crlf
+  tx_crlf
+  ok = send_all fd get g_st 0
+  n = recv_until_eof fd
+  x = fclose fd
+  if not rx_starts 0 n t_400
+    fail_gate 72
+  end
+  fd = tcp_connect
+  if lt fd 0
+    fail_gate 73
+  end
+  tx_reset
+  tx_b 66
+  tx_b 65
+  tx_b 68
+  tx_crlf
+  tx_crlf
+  ok = send_all fd get g_st 0
+  n = recv_until_eof fd
+  x = fclose fd
+  if not rx_starts 0 n t_400
+    fail_gate 74
+  end
+  x = write 1 t_g6 0 len t_g6
+end
+
+fn gate_g7_smuggling to void
+  note 1. CL.TE Transfer-Encoding: chunked + Content-Length: 0
+  fd = tcp_connect
+  if lt fd 0
+    fail_gate 81
+  end
+  tx_reset
+  tx_txt t_q_json
+  tx_crlf
+  tx_txt t_h_host
+  tx_crlf
+  tx_txt t_h_te
+  tx_crlf
+  tx_txt t_h_cl0
+  tx_crlf
+  tx_crlf
+  ok = send_all fd get g_st 0
+  n = recv_until_eof fd
+  x = fclose fd
+  if not rx_starts 0 n t_400
+    fail_gate 82
+  end
+  note 2. Duplicate Content-Length
+  fd = tcp_connect
+  if lt fd 0
+    fail_gate 83
+  end
+  tx_reset
+  tx_txt t_q_json
+  tx_crlf
+  tx_txt t_h_cl0
+  tx_crlf
+  tx_txt t_h_cl0
+  tx_crlf
+  tx_crlf
+  ok = send_all fd get g_st 0
+  n = recv_until_eof fd
+  x = fclose fd
+  if not rx_starts 0 n t_400
+    fail_gate 84
+  end
+  note 3. Bare LF smuggling
+  fd = tcp_connect
+  if lt fd 0
+    fail_gate 85
+  end
+  tx_reset
+  tx_txt t_q_json
+  tx_b 10
+  tx_txt t_h_host
+  tx_b 10
+  tx_b 10
+  ok = send_all fd get g_st 0
+  n = recv_until_eof fd
+  x = fclose fd
+  if not rx_starts 0 n t_400
+    fail_gate 86
+  end
+  note 4. Space before colon (RFC 9112 s5.1)
+  fd = tcp_connect
+  if lt fd 0
+    fail_gate 87
+  end
+  tx_reset
+  tx_txt t_q_json
+  tx_crlf
+  tx_txt t_h_spcol
+  tx_crlf
+  tx_crlf
+  ok = send_all fd get g_st 0
+  n = recv_until_eof fd
+  x = fclose fd
+  if not rx_starts 0 n t_400
+    fail_gate 88
+  end
+  x = write 1 t_g7 0 len t_g7
+end
+
+fn gate_g8_storm to void
+  tx_reset
+  tx_txt t_q_plain
+  tx_crlf
+  plen = get g_st 0
+  for i ulong 1000 bound 1000
+    fd = tcp_connect
+    if lt fd 0
+      fail_gate 91
+    end
+    if eq and i 1 0
+      x = send fd g_tx 0 plen 0
+    end
+    x = fclose fd
+  end
+  n = req_simple t_q_json true
+  if not rx_starts 0 n t_200
+    fail_gate 92
+  end
+  if ge rx_find n t_b_json 999999
+    fail_gate 93
+  end
+  x = write 1 t_g8 0 len t_g8
+end
+
+fn gate_g9_integrity to void
+  n = req_simple t_q_plain true
+  if not rx_starts 0 n t_200
+    fail_gate 94
+  end
+  if ge rx_find n t_b_plain 999999
+    fail_gate 95
+  end
+  n = req_simple t_q_json true
+  if not rx_starts 0 n t_200
+    fail_gate 96
+  end
+  if ge rx_find n t_b_json 999999
+    fail_gate 97
+  end
+  n = req_simple t_proof_req true
+  s1 = verify_proof_resp n
+  if le s1 get g_st 5
+    fail_gate 98
+  end
+  n = req_simple t_proof_req true
+  s2 = verify_proof_resp n
+  if ne s2 add s1 1
+    fail_gate 99
+  end
+  x = write 1 t_g9 0 len t_g9
+end
+
+fn main to int
+  sh_init
+  port = parse_port
+  set_addr port
+  gate_g1
+  gate_g2
+  gate_g3_bomb
+  gate_g4_slowloris
+  gate_g5_traversal
+  gate_g6_null_malformed
+  gate_g7_smuggling
+  gate_g8_storm
+  gate_g9_integrity
+  x = write 1 t_pass_all 0 len t_pass_all
+  ret 0
+end

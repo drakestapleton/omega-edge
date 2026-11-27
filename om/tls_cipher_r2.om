@@ -1,0 +1,13 @@
+note SPDX-License-Identifier: Apache-2.0
+note Rung 2 cipher dispatch: prefers TLS_CHACHA20_POLY1305_SHA256 (0x1303) using register-resident chacha_fast.om (129 MB/s per Pi 5 core) + verified O_NOFOLLOW hot static slab cache.
+
+const TS_PREF_CHACHA ulong 1
+const EV_CACHE_DEFAULT ulong 1
+
+fn ts_chacha_seal_impl kn view uchar * aad view uchar * buf edit uchar * to ulong
+  ret ccf_aead_seal_core kn aad buf
+end
+
+fn ts_chacha_open_impl kn view uchar * aad view uchar * buf edit uchar * to ulong
+  ret ccf_aead_open_core kn aad buf
+end

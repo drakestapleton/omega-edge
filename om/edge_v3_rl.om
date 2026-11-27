@@ -1,0 +1,505 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/edge_v3_rl.om: Parent-brokered per-IP rate-limiter, concurrency caps, and bounded fork() pool.
+note Zero SIGPIPE (uses AF_INET loopback socket + send MSG_NOSIGNAL), authenticated by 64-bit CSPRNG token.
+
+const EV_MAX_WORKERS ulong 64
+const EV_RL_MAX_BKT ulong 512
+const EV_RL_MAX_CLI ulong 64
+
+const RL_Z_NONE ulong 0
+const RL_Z_ALLEN_CHAT ulong 1
+const RL_Z_ALLEN_API ulong 2
+const RL_Z_ALLEN_SESS ulong 3
+const RL_Z_ALLEN_INFER ulong 4
+const RL_Z_ALLEN_OMEGA ulong 5
+const RL_Z_ALLEN_SUBMIT ulong 6
+const RL_Z_ALLEN_VOICE ulong 7
+const RL_Z_AGORA ulong 8
+const RL_Z_FORGE_POST ulong 9
+
+const RL_CZ_NONE ulong 0
+const RL_CZ_ALLEN ulong 1
+const RL_CZ_NOW ulong 2
+const RL_CZ_FORGE_DL ulong 3
+const RL_CZ_FORGE_GIT ulong 4
+
+global g_rl_secret uchar 8
+global g_rl_port ulong 2
+global g_rl_lfd int 2
+global g_rl_active ulong 2
+global g_rl_pfd uchar 640
+global g_rl_pfd_slot ulong 80
+
+global g_rl_bkt_key ulong 512
+global g_rl_bkt_tok ulong 512
+global g_rl_bkt_ns long 512
+
+global g_rl_cli_fd int 64
+global g_rl_cli_ip ulong 64
+global g_rl_cli_cz ulong 64
+global g_rl_cli_st ulong 64
+global g_rl_cli_t0 long 64
+
+global g_rl_sa uchar 16
+global g_rl_one uchar 4
+
+fn rl_u32_le buf view uchar * o ulong to ulong
+  b0 = ulong get buf o
+  b1 = ulong get buf add o 1
+  b2 = ulong get buf add o 2
+  b3 = ulong get buf add o 3
+  ret or or b0 shl b1 8 or shl b2 16 shl b3 24
+end
+
+fn rl_put_u32_le buf edit uchar * o ulong v ulong to void
+  put buf o uchar and v 255
+  put buf add o 1 uchar and shr v 8 255
+  put buf add o 2 uchar and shr v 16 255
+  put buf add o 3 uchar and shr v 24 255
+end
+
+fn rl_zone_cap z ulong to ulong
+  if eq z RL_Z_ALLEN_CHAT
+    ret 5000
+  end
+  if eq z RL_Z_ALLEN_API
+    ret 21000
+  end
+  if eq z RL_Z_ALLEN_SESS
+    ret 11000
+  end
+  if eq z RL_Z_ALLEN_INFER
+    ret 7000
+  end
+  if eq z RL_Z_ALLEN_OMEGA
+    ret 7000
+  end
+  if eq z RL_Z_ALLEN_SUBMIT
+    ret 4000
+  end
+  if eq z RL_Z_ALLEN_VOICE
+    ret 5000
+  end
+  if eq z RL_Z_AGORA
+    ret 21000
+  end
+  if eq z RL_Z_FORGE_POST
+    ret 11000
+  end
+  ret 21000
+end
+
+fn rl_zone_ns_per_milli z ulong to ulong
+  if or eq z RL_Z_ALLEN_CHAT or eq z RL_Z_ALLEN_SUBMIT eq z RL_Z_ALLEN_VOICE
+    ret 10000000
+  end
+  if or eq z RL_Z_ALLEN_API eq z RL_Z_ALLEN_SESS
+    ret 1000000
+  end
+  if or eq z RL_Z_ALLEN_INFER eq z RL_Z_ALLEN_OMEGA
+    ret 5000000
+  end
+  if eq z RL_Z_AGORA
+    ret 6000000
+  end
+  if eq z RL_Z_FORGE_POST
+    ret 3000000
+  end
+  ret 1000000
+end
+
+fn rl_cz_check ip ulong cz ulong to bool
+  if eq cz RL_CZ_NONE
+    ret true
+  end
+  pip = ulong 0
+  ptot = ulong 0
+  for i ulong EV_RL_MAX_CLI bound 64
+    if ge get g_rl_cli_fd i 0
+      if eq get g_rl_cli_cz i cz
+        ptot = add ptot 1
+        if eq get g_rl_cli_ip i ip
+          pip = add pip 1
+        end
+      end
+    end
+  end
+  if eq cz RL_CZ_ALLEN
+    ret lt pip 4
+  end
+  if eq cz RL_CZ_NOW
+    ret lt pip 8
+  end
+  if eq cz RL_CZ_FORGE_DL
+    ret and lt pip 2 lt ptot 6
+  end
+  if eq cz RL_CZ_FORGE_GIT
+    ret and lt pip 16 lt ptot 24
+  end
+  ret true
+end
+
+fn rl_find_or_alloc_bkt key ulong now long cap ulong to ulong
+  empty = ulong 9999
+  oldest = ulong 0
+  old_ns = long 9223372036854775807
+  for i ulong EV_RL_MAX_BKT bound 512
+    k = get g_rl_bkt_key i
+    if eq k key
+      ret i
+    end
+    if eq k 0
+      if eq empty 9999
+        empty = i
+      end
+    else
+      tns = get g_rl_bkt_ns i
+      if lt tns old_ns
+        old_ns = tns
+        oldest = i
+      end
+    end
+  end
+  idx = oldest
+  if ne empty 9999
+    idx = empty
+  end
+  put g_rl_bkt_key idx key
+  put g_rl_bkt_tok idx cap
+  put g_rl_bkt_ns idx now
+  ret idx
+end
+
+fn rl_take_token ip ulong z ulong now long to bool
+  if eq z RL_Z_NONE
+    ret true
+  end
+  cap = rl_zone_cap z
+  npm = rl_zone_ns_per_milli z
+  key = or shl ip 8 or and z 255 1
+  key = or shl ip 16 z
+  if eq key 0
+    key = 1
+  end
+  idx = rl_find_or_alloc_bkt key now cap
+  tok = get g_rl_bkt_tok idx
+  last = get g_rl_bkt_ns idx
+  if gt now last
+    dt = ulong sub now last
+    addt = div dt npm
+    if gt addt 0
+      ntok = add tok addt
+      if gt ntok cap
+        ntok = cap
+      end
+      tok = ntok
+      put g_rl_bkt_ns idx add last long mul addt npm
+    end
+  end
+  if lt tok 1000
+    put g_rl_bkt_tok idx tok
+    ret false
+  end
+  put g_rl_bkt_tok idx sub tok 1000
+  ret true
+end
+
+fn rl_pfd_put idx ulong fd int ev ulong slot ulong to void
+  off = mul idx 8
+  ufd = ulong uint fd
+  put g_rl_pfd off uchar and ufd 255
+  put g_rl_pfd add off 1 uchar and shr ufd 8 255
+  put g_rl_pfd add off 2 uchar and shr ufd 16 255
+  put g_rl_pfd add off 3 uchar and shr ufd 24 255
+  put g_rl_pfd add off 4 uchar and ev 255
+  put g_rl_pfd add off 5 uchar and shr ev 8 255
+  put g_rl_pfd add off 6 0
+  put g_rl_pfd add off 7 0
+  put g_rl_pfd_slot idx slot
+end
+
+fn rl_pfd_rev idx ulong to ulong
+  off = mul idx 8
+  ret or ulong get g_rl_pfd add off 6 shl ulong get g_rl_pfd add off 7 8
+end
+
+fn rl_init_broker to long
+  for i ulong EV_RL_MAX_CLI bound 64
+    put g_rl_cli_fd i -1
+    put g_rl_cli_ip i 0
+    put g_rl_cli_cz i 0
+    put g_rl_cli_st i 0
+  end
+  for i ulong EV_RL_MAX_BKT bound 512
+    put g_rl_bkt_key i 0
+    put g_rl_bkt_tok i 0
+    put g_rl_bkt_ns i 0
+  end
+  put g_rl_active 0 0
+  if ne random g_rl_secret 0 8 0 8
+    ret -1
+  end
+  fd = socknew 2 526337 0
+  if lt fd 0
+    ret fd
+  end
+  put g_rl_one 0 1
+  x = sockopt int fd 1 2 g_rl_one 0 4
+  x = sockopt int fd 6 1 g_rl_one 0 4
+  for i ulong 16
+    put g_rl_sa i 0
+  end
+  put g_rl_sa 0 2
+  put g_rl_sa 4 127
+  put g_rl_sa 7 1
+  r = bind int fd g_rl_sa 0 16
+  if ne r 0
+    x = fclose int fd
+    ret r
+  end
+  r = listen int fd 64
+  if ne r 0
+    x = fclose int fd
+    ret r
+  end
+  sn = sockname int fd g_rl_sa 0 16
+  if lt sn 8
+    x = fclose int fd
+    ret -1
+  end
+  p = or shl ulong get g_rl_sa 2 8 ulong get g_rl_sa 3
+  put g_rl_port 0 p
+  put g_rl_lfd 0 int fd
+  ret fd
+end
+
+fn rl_close_cli s ulong to void
+  fd = get g_rl_cli_fd s
+  if ge fd 0
+    x = fclose fd
+    put g_rl_cli_fd s -1
+    put g_rl_cli_ip s 0
+    put g_rl_cli_cz s 0
+    put g_rl_cli_st s 0
+  end
+end
+
+fn rl_child_close_all lfd int to void
+  x = fclose lfd
+  rfd = get g_rl_lfd 0
+  if ge rfd 0
+    x = fclose rfd
+  end
+  for i ulong EV_RL_MAX_CLI bound 64
+    fd = get g_rl_cli_fd i
+    if ge fd 0
+      x = fclose fd
+    end
+  end
+end
+
+fn rl_accept_broker now long to void
+  for b ulong 16
+    cfd = accept get g_rl_lfd 0 526336
+    if lt cfd 0
+      ret
+    end
+    slot = ulong 9999
+    for i ulong EV_RL_MAX_CLI bound 64
+      if lt get g_rl_cli_fd i 0
+        slot = i
+        break
+      end
+    end
+    if eq slot 9999
+      x = fclose int cfd
+      ret
+    end
+    x = sockopt int cfd 6 1 g_rl_one 0 4
+    put g_rl_cli_fd slot int cfd
+    put g_rl_cli_st slot 1
+    put g_rl_cli_ip slot 0
+    put g_rl_cli_cz slot 0
+    put g_rl_cli_t0 slot now
+  end
+end
+
+fn rl_secret_ok msg view uchar 24 to bool
+  diff = ulong 0
+  for i ulong 8
+    diff = or diff ulong xor get msg i get g_rl_secret i
+  end
+  ret eq diff 0
+end
+
+fn rl_recv_exact fd int dst edit uchar * n ulong to bool
+  got = ulong 0
+  while lt got n bound 32
+    k = recv fd dst got sub n got 0
+    if gt k 0
+      got = add got ulong k
+    else
+      if or eq k -11 eq k -4
+        if le waitio fd 1 500000000 0
+          ret false
+        end
+      else
+        ret false
+      end
+    end
+  end
+  ret true
+end
+
+fn rl_send_exact fd int src view uchar * n ulong to bool
+  sent = ulong 0
+  while lt sent n bound 32
+    k = send fd src sent sub n sent 0
+    if gt k 0
+      sent = add sent ulong k
+    else
+      if or eq k -11 eq k -4
+        if le waitio fd 4 500000000 0
+          ret false
+        end
+      else
+        ret false
+      end
+    end
+  end
+  ret true
+end
+
+fn rl_handle_cli_event s ulong rev ulong now long to void
+  fd = get g_rl_cli_fd s
+  if lt fd 0
+    ret
+  end
+  if eq get g_rl_cli_st s 2
+    rl_close_cli s
+    ret
+  end
+  if ne and rev 40 0
+    rl_close_cli s
+    ret
+  end
+  msg = new uchar 24 0
+  if not rl_recv_exact fd msg 24
+    rl_close_cli s
+    ret
+  end
+  if not rl_secret_ok msg
+    rl_close_cli s
+    ret
+  end
+  ip = rl_u32_le msg 8
+  z = rl_u32_le msg 12
+  cz = rl_u32_le msg 16
+  allow = ulong 1
+  if not rl_cz_check ip cz
+    allow = 0
+  else
+    if not rl_take_token ip z now
+      allow = 0
+    end
+  end
+  rep = new uchar 8 0
+  rl_put_u32_le rep 0 allow
+  rl_put_u32_le rep 4 20
+  x = send fd rep 0 8 0
+  if and eq allow 1 ne cz RL_CZ_NONE
+    put g_rl_cli_ip s ip
+    put g_rl_cli_cz s cz
+    put g_rl_cli_st s 2
+  else
+    rl_close_cli s
+  end
+end
+
+fn rl_reap_children to void
+  st = new uchar 4 0
+  for i ulong 64
+    r = waitpid -1 st 0 4 1
+    if le r 0
+      break
+    end
+    act = get g_rl_active 0
+    if gt act 0
+      put g_rl_active 0 sub act 1
+    end
+  end
+end
+
+fn rl_sweep_stale now long to void
+  for i ulong EV_RL_MAX_CLI bound 64
+    if ge get g_rl_cli_fd i 0
+      if eq get g_rl_cli_st i 1
+        if gt sub now get g_rl_cli_t0 i 2000000000
+          rl_close_cli i
+        end
+      end
+    end
+  end
+end
+
+fn ev_rl_connect to long
+  fd = socknew 2 526337 0
+  if lt fd 0
+    ret -1
+  end
+  for i ulong 16
+    put g_rl_sa i 0
+  end
+  p = get g_rl_port 0
+  put g_rl_sa 0 2
+  put g_rl_sa 2 uchar shr p 8
+  put g_rl_sa 3 uchar and p 255
+  put g_rl_sa 4 127
+  put g_rl_sa 7 1
+  r = connect int fd g_rl_sa 0 16
+  if eq r 0
+    ret fd
+  end
+  if ne r -115
+    x = fclose int fd
+    ret -1
+  end
+  if le waitio int fd 4 2000000000 0
+    x = fclose int fd
+    ret -1
+  end
+  ret fd
+end
+
+fn ev_rl_query ip ulong z ulong cz ulong to long
+  fd = ev_rl_connect
+  if lt fd 0
+    ret -1
+  end
+  msg = new uchar 24 0
+  for i ulong 8
+    put msg i get g_rl_secret i
+  end
+  rl_put_u32_le msg 8 ip
+  rl_put_u32_le msg 12 z
+  rl_put_u32_le msg 16 cz
+  rl_put_u32_le msg 20 0
+  if not rl_send_exact int fd msg 24
+    x = fclose int fd
+    ret -1
+  end
+  rep = new uchar 8 0
+  if not rl_recv_exact int fd rep 8
+    x = fclose int fd
+    ret -1
+  end
+  if eq rl_u32_le rep 0 0
+    x = fclose int fd
+    ret -2
+  end
+  if eq cz RL_CZ_NONE
+    x = fclose int fd
+    ret 0
+  end
+  ret fd
+end

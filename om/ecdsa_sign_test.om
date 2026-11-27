@@ -1,0 +1,163 @@
+note Test & CLI harness for pure-OM-2 constant-time ECDSA P-256 (RFC 6979 + DER).
+
+text m_sample "sample"
+text m_test "test"
+text k_a25_hex "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
+text r_sample_hex "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716"
+text s_sample_hex "f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8"
+text r_test_hex "f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d38367"
+text s_test_hex "019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083"
+text t_pass_s "PASS rfc6979_p256_sample (exact KAT + ecdsa_verify DER/raw + tamper rejected)\n"
+text t_pass_t "PASS rfc6979_p256_test   (exact KAT + ecdsa_verify DER/raw + tamper rejected)\n"
+text t_pass_inv "PASS invalid_privkey_0 rejected (code=4)\n"
+text t_summary "SUMMARY ecdsa_sign_p256 PASS all=3 fail=0\n"
+text t_fail "FAIL ecdsa_sign_p256\n"
+
+fn hex_val c uchar to ulong
+  if and ge c 48 le c 57
+    ret ulong sub c 48
+  end
+  if and ge c 97 le c 102
+    ret add 10 ulong sub c 97
+  end
+  ret 0
+end
+
+fn hex_dec src view uchar 64 dst edit uchar 32 to void
+  for i ulong 32
+    hi = hex_val get src mul i 2
+    lo = hex_val get src add mul i 2 1
+    put dst i uchar or shl hi 4 lo
+  end
+end
+
+fn eq32 a view uchar * b view uchar 32 to bool
+  for i ulong 32
+    if ne get a i get b i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn verify_sig pub view uchar 65 dg edit uchar 32 sig view uchar 64 to bool
+  der = new uchar 72 0
+  hs = new uchar 128 0
+  for i ulong 32
+    put hs i get dg i
+  end
+  for i ulong 64
+    put hs add 32 i get sig i
+  end
+  if ne ecdsa_verify_raw 256 pub part hs 0 96 32 0
+    ret false
+  end
+  dlen = ecdsa_p256_der sig der
+  if or lt dlen 68 gt dlen 72
+    ret false
+  end
+  for i ulong dlen bound 72
+    put hs add 32 i get der i
+  end
+  if ne ecdsa_verify 256 pub part hs 0 add 32 dlen 32 0
+    ret false
+  end
+  put hs 0 xor get hs 0 1
+  if eq ecdsa_verify 256 pub part hs 0 add 32 dlen 32 0
+    ret false
+  end
+  ret true
+end
+
+fn check_kat d view uchar 32 pub view uchar 65 msg view uchar * rhex view uchar 64 shex view uchar 64 to bool
+  dg = new uchar 32 0
+  sig = new uchar 64 0
+  er = new uchar 32 0
+  es = new uchar 32 0
+  x = sha2_digest 256 msg dg
+  rc = ecdsa_sign_p256_raw d dg sig
+  if ne rc 0
+    ret false
+  end
+  hex_dec rhex er
+  hex_dec shex es
+  if not eq32 part sig 0 32 er
+    ret false
+  end
+  if not eq32 part sig 32 32 es
+    ret false
+  end
+  ret verify_sig pub dg sig
+end
+
+fn run_sign_cli to int
+  inp = new uchar 64 0
+  got = ulong 0
+  while lt got 64 bound 64
+    k = read 0 inp got sub 64 got
+    if le k 0
+      ret 2
+    end
+    got = add got ulong k
+  end
+  din = new uchar 32 0
+  hgin = new uchar 32 0
+  for i ulong 32
+    put din i get inp i
+    put hgin i get inp add 32 i
+  end
+  sig = new uchar 64 0
+  der = new uchar 72 0
+  rc = ecdsa_sign_p256_raw din hgin sig
+  if ne rc 0
+    ret int rc
+  end
+  dlen = ecdsa_p256_der sig der
+  if eq dlen 0
+    ret 3
+  end
+  w = write 1 der 0 dlen
+  if ne w long dlen
+    ret 4
+  end
+  ret 0
+end
+
+fn main to int
+  ab = new uchar 16 0
+  d = new uchar 32 0
+  pub = new uchar 65 0
+  if gt argcnt 1
+    n = argread 1 ab 0 16
+    if eq n 4
+      if eq get ab 0 115
+        ret run_sign_cli
+      end
+    end
+  end
+  hex_dec k_a25_hex d
+  if ne ecdh_pub d pub 0
+    x = write 2 t_fail 0 len t_fail
+    ret 1
+  end
+  if not check_kat d pub m_sample r_sample_hex s_sample_hex
+    x = write 2 t_fail 0 len t_fail
+    ret 1
+  end
+  x = write 1 t_pass_s 0 len t_pass_s
+  if not check_kat d pub m_test r_test_hex s_test_hex
+    x = write 2 t_fail 0 len t_fail
+    ret 1
+  end
+  x = write 1 t_pass_t 0 len t_pass_t
+  z32a = new uchar 32 0
+  z32b = new uchar 32 0
+  sig = new uchar 64 0
+  if ne ecdsa_sign_p256_raw z32a z32b sig 4
+    x = write 2 t_fail 0 len t_fail
+    ret 1
+  end
+  x = write 1 t_pass_inv 0 len t_pass_inv
+  x = write 1 t_summary 0 len t_summary
+  ret 0
+end

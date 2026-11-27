@@ -1,0 +1,1207 @@
+note SPDX-License-Identifier: Apache-2.0
+note omega-httpd: pure seeded OM-2 high-performance HTTP/1.1 API server
+note Single-process nonblocking multiplexed ppoll (pollfds) event loop, zero libc, zero heap,
+note pre-rendered static response templates, HTTP/1.1 Keep-Alive + Pipelining, TCP_NODELAY,
+note SO_REUSEADDR + SO_REUSEPORT, Slowloris header deadline, RFC 9112 smuggling & traversal guards,
+note and live FIPS 180-4 SHA-256 /proof receipts via seed/ng/sha256.om.
+note Build: { printf 'om2\n'; cat om/sha256.om om/omega_httpd.om; } | omc > bin/omega-httpd
+
+const MAX_CONNS ulong 1023
+const RBUF_SZ ulong 4096
+const PBUF_SZ ulong 256
+const HDR_TMO_NS long 2000000000
+const IDLE_TMO_NS long 15000000000
+const SWEEP_NS long 250000000
+const LISTEN_BACKLOG int 4096
+const DEF_PORT ulong 18701
+
+const S_NCONNS ulong 0
+const S_FREETOP ulong 1
+const S_SEQ ulong 2
+const S_LFD ulong 3
+const S_PORT ulong 4
+const S_TICK ulong 5
+const S_RUN ulong 6
+const S_REQS ulong 7
+const S_ERRS ulong 8
+const S_TMOS ulong 9
+const S_PARSE_KEEP ulong 10
+const S_PARSE_HEAD ulong 11
+const S_PARSE_EOL ulong 12
+const S_TPL_POS ulong 13
+
+const T_PLAIN_KA ulong 1
+const T_PLAIN_CL ulong 2
+const T_JSON_KA ulong 3
+const T_JSON_CL ulong 4
+const T_HEALTH_KA ulong 5
+const T_HEALTH_CL ulong 6
+const T_400 ulong 7
+const T_404_KA ulong 8
+const T_404_CL ulong 9
+const T_405 ulong 10
+const T_408 ulong 11
+const T_431 ulong 12
+const T_PROOF ulong 99
+
+global g_pfd uchar 8192
+global g_fd int 1024
+global g_bufid ulong 1024
+global g_rlen ulong 1024
+global g_wkind ulong 1024
+global g_wpos ulong 1024
+global g_wlen ulong 1024
+global g_keep ulong 1024
+global g_lastns long 1024
+global g_hdrns long 1024
+global g_free ulong 1024
+
+global g_rbuf uchar 4194304
+global g_pbuf uchar 262144
+global g_tpl uchar 4096
+global g_toff ulong 16
+global g_tlen ulong 16
+global g_thdr ulong 16
+
+global g_state ulong 16
+global g_time long 4
+global g_one uchar 4
+global g_saddr uchar 16
+global g_arg uchar 32
+global g_log uchar 128
+
+text t_http200 "HTTP/1.1 200 OK"
+text t_http400 "HTTP/1.1 400 Bad Request"
+text t_http404 "HTTP/1.1 404 Not Found"
+text t_http405 "HTTP/1.1 405 Method Not Allowed"
+text t_http408 "HTTP/1.1 408 Request Timeout"
+text t_http431 "HTTP/1.1 431 Request Header Fields Too Large"
+
+text t_srv "Server: omega-httpd"
+text t_ct_txt "Content-Type: text/plain"
+text t_ct_json "Content-Type: application/json"
+text t_cl "Content-Length: "
+text t_ka "Connection: keep-alive"
+text t_clse "Connection: close"
+
+text t_b_plain "Hello, World!"
+text t_b_json "{\"message\":\"Hello, World!\"}"
+text t_b_health "ok\n"
+text t_b_400 "{\"error\":\"bad request\"}\n"
+text t_b_404 "{\"error\":\"not found\"}\n"
+text t_b_405 "{\"error\":\"method not allowed\"}\n"
+text t_b_408 "{\"error\":\"request timeout\"}\n"
+text t_b_431 "{\"error\":\"headers too large\"}\n"
+
+text t_p_plain "/plaintext"
+text t_p_json "/json"
+text t_p_health "/health"
+text t_p_proof "/proof"
+
+text t_h_te "transfer-encoding"
+text t_h_cl "content-length"
+text t_h_conn "connection"
+text t_v_close "close"
+text t_v_ka "keep-alive"
+text t_h11 "HTTP/1.1"
+text t_h10 "HTTP/1.0"
+
+text t_pr_pre "{\"engine\":\"omega-httpd\",\"sha256\":\""
+text t_pr_mid "\",\"seq\":"
+text t_pr_end "}\n"
+
+text t_msg_listen "omega-httpd: listening 127.0.0.1:"
+text t_msg_err "omega-httpd: bind/listen failed\n"
+
+note ---- template buffer builders (run once at startup) ----
+
+fn tpl_b c uchar to void
+  p = get g_state S_TPL_POS
+  if lt p 4096
+    put g_tpl p c
+    put g_state S_TPL_POS add p 1
+  end
+end
+
+fn tpl_txt s view uchar * to void
+  for i ulong len s bound 256
+    tpl_b get s i
+  end
+end
+
+fn tpl_crlf to void
+  tpl_b 13
+  tpl_b 10
+end
+
+fn tpl_u64 v ulong to void
+  d = new uchar 24 0
+  p = ulong 24
+  n = v
+  if eq n 0
+    tpl_b 48
+    ret
+  end
+  while gt n 0 bound 24
+    p = sub p 1
+    put d p uchar add 48 rem n 10
+    n = div n 10
+  end
+  while lt p 24 bound 24
+    tpl_b get d p
+    p = add p 1
+  end
+end
+
+note flags: bit 0 = is_json, bit 1 = keep-alive
+fn build_tpl id ulong flags ulong st view uchar * body view uchar * to void
+  start = get g_state S_TPL_POS
+  put g_toff id start
+  tpl_txt st
+  tpl_crlf
+  tpl_txt t_srv
+  tpl_crlf
+  if ne and flags 1 0
+    tpl_txt t_ct_json
+  else
+    tpl_txt t_ct_txt
+  end
+  tpl_crlf
+  tpl_txt t_cl
+  tpl_u64 len body
+  tpl_crlf
+  if ne and flags 2 0
+    tpl_txt t_ka
+  else
+    tpl_txt t_clse
+  end
+  tpl_crlf
+  tpl_crlf
+  put g_thdr id sub get g_state S_TPL_POS start
+  tpl_txt body
+  put g_tlen id sub get g_state S_TPL_POS start
+end
+
+fn init_templates to void
+  put g_state S_TPL_POS 0
+  build_tpl T_PLAIN_KA 2 t_http200 t_b_plain
+  build_tpl T_PLAIN_CL 0 t_http200 t_b_plain
+  build_tpl T_JSON_KA 3 t_http200 t_b_json
+  build_tpl T_JSON_CL 1 t_http200 t_b_json
+  build_tpl T_HEALTH_KA 2 t_http200 t_b_health
+  build_tpl T_HEALTH_CL 0 t_http200 t_b_health
+  build_tpl T_400 1 t_http400 t_b_400
+  build_tpl T_404_KA 3 t_http404 t_b_404
+  build_tpl T_404_CL 1 t_http404 t_b_404
+  build_tpl T_405 1 t_http405 t_b_405
+  build_tpl T_408 1 t_http408 t_b_408
+  build_tpl T_431 1 t_http431 t_b_431
+end
+
+note ---- pollfd array helpers ----
+
+fn pfd_set slot ulong fd int ev ulong to void
+  off = mul slot 8
+  ufd = ulong uint fd
+  put g_pfd off uchar and ufd 255
+  put g_pfd add off 1 uchar and shr ufd 8 255
+  put g_pfd add off 2 uchar and shr ufd 16 255
+  put g_pfd add off 3 uchar and shr ufd 24 255
+  put g_pfd add off 4 uchar and ev 255
+  put g_pfd add off 5 uchar and shr ev 8 255
+  put g_pfd add off 6 0
+  put g_pfd add off 7 0
+end
+
+fn pfd_set_ev slot ulong ev ulong to void
+  off = mul slot 8
+  put g_pfd add off 4 uchar and ev 255
+  put g_pfd add off 5 uchar and shr ev 8 255
+end
+
+fn pfd_rev slot ulong to ulong
+  off = mul slot 8
+  lo = ulong get g_pfd add off 6
+  hi = ulong get g_pfd add off 7
+  ret or lo shl hi 8
+end
+
+note ---- connection table O(1) alloc / swap-remove ----
+
+fn init_freelist to void
+  for i ulong MAX_CONNS bound 1024
+    put g_free i sub sub MAX_CONNS 1 i
+  end
+  put g_state S_FREETOP MAX_CONNS
+  put g_state S_NCONNS 0
+end
+
+fn conn_add cfd int now long to void
+  nc = get g_state S_NCONNS
+  if ge nc MAX_CONNS
+    x = fclose cfd
+    ret
+  end
+  ft = sub get g_state S_FREETOP 1
+  put g_state S_FREETOP ft
+  bid = get g_free ft
+  slot = add nc 1
+  put g_state S_NCONNS slot
+  put g_fd slot cfd
+  put g_bufid slot bid
+  put g_rlen slot 0
+  put g_wkind slot 0
+  put g_wpos slot 0
+  put g_wlen slot 0
+  put g_keep slot 1
+  put g_lastns slot now
+  put g_hdrns slot now
+  pfd_set slot cfd 1
+  if ge slot MAX_CONNS
+    pfd_set_ev 0 0
+  end
+end
+
+fn conn_close slot ulong to void
+  fd = get g_fd slot
+  x = fclose fd
+  bid = get g_bufid slot
+  ft = get g_state S_FREETOP
+  put g_free ft bid
+  put g_state S_FREETOP add ft 1
+  nc = get g_state S_NCONNS
+  if lt slot nc
+    put g_fd slot get g_fd nc
+    put g_bufid slot get g_bufid nc
+    put g_rlen slot get g_rlen nc
+    put g_wkind slot get g_wkind nc
+    put g_wpos slot get g_wpos nc
+    put g_wlen slot get g_wlen nc
+    put g_keep slot get g_keep nc
+    put g_lastns slot get g_lastns nc
+    put g_hdrns slot get g_hdrns nc
+    dst = mul slot 8
+    src = mul nc 8
+    for b ulong 8
+      put g_pfd add dst b get g_pfd add src b
+    end
+  end
+  put g_state S_NCONNS sub nc 1
+  pfd_set_ev 0 1
+end
+
+note ---- ASCII & HTTP parsing helpers ----
+
+fn to_lower c uchar to uchar
+  if and ge c 65 le c 90
+    ret add c 32
+  end
+  ret c
+end
+
+fn rb_eq off ulong n ulong t view uchar * to bool
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 64
+    if ne get g_rbuf add off i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn rb_ieq off ulong n ulong t view uchar * to bool
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 64
+    if ne to_lower get g_rbuf add off i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn rb_contains_tok off ulong n ulong t view uchar * to bool
+  tl = len t
+  if lt n tl
+    ret false
+  end
+  lim = add sub n tl 1
+  for i ulong lim bound 256
+    ok = true
+    for j ulong tl bound 32
+      if ne to_lower get g_rbuf add off add i j get t j
+        ok = false
+        break
+      end
+    end
+    if ok
+      ret true
+    end
+  end
+  ret false
+end
+
+note scan_hdr: returns 0 (need more), 1 (400 malformed/null/bare-LF), 2 (431 too big), or hlen >= 16
+fn scan_hdr base ulong pos ulong rlen ulong to ulong
+  n = sub rlen pos
+  st = ulong 0
+  i = ulong 0
+  while lt i n bound 4096
+    c = get g_rbuf add base add pos i
+    if eq c 0
+      ret 1
+    end
+    if eq st 1
+      if ne c 10
+        ret 1
+      end
+      st = 2
+      i = add i 1
+      continue
+    end
+    if eq st 3
+      if ne c 10
+        ret 1
+      end
+      hlen = add i 1
+      if lt hlen 16
+        ret 1
+      end
+      ret hlen
+    end
+    if eq c 13
+      if eq st 2
+        st = 3
+      else
+        st = 1
+      end
+      i = add i 1
+      continue
+    end
+    if eq c 10
+      ret 1
+    end
+    if and lt c 32 ne c 9
+      ret 1
+    end
+    if eq c 127
+      ret 1
+    end
+    st = 0
+    i = add i 1
+  end
+  if ge n RBUF_SZ
+    ret 2
+  end
+  ret 0
+end
+
+note check_path_safe: rejects missing leading '/', '..', '\', and encoded traversal (%2e, %00, %5c, %2f)
+fn check_path_safe req_off ulong p0 ulong p1 ulong to bool
+  if le p1 p0
+    ret false
+  end
+  if ne get g_rbuf add req_off p0 47
+    ret false
+  end
+  i = p0
+  while lt i p1 bound 4096
+    c = get g_rbuf add req_off i
+    if or eq c 92 eq c 32
+      ret false
+    end
+    if eq c 46
+      if lt add i 1 p1
+        if eq get g_rbuf add req_off add i 1 46
+          ret false
+        end
+      end
+    end
+    if eq c 37
+      if lt add i 2 p1
+        h1 = to_lower get g_rbuf add req_off add i 1
+        h2 = to_lower get g_rbuf add req_off add i 2
+        if and eq h1 50 or eq h2 101 eq h2 102
+          ret false
+        end
+        if and eq h1 48 eq h2 48
+          ret false
+        end
+        if and eq h1 53 eq h2 99
+          ret false
+        end
+      else
+        ret false
+      end
+    end
+    i = add i 1
+  end
+  ret true
+end
+
+note check_cl_zero: returns true iff Content-Length value is strictly decimal zero ("0" or "00"..)
+fn check_cl_zero off ulong n ulong to bool
+  if eq n 0
+    ret false
+  end
+  for i ulong n bound 64
+    if ne get g_rbuf add off i 48
+      ret false
+    end
+  end
+  ret true
+end
+
+note check_one_hdr: returns 0 (invalid 400), 1 (ok, no conn change), 2 (ok, force close), 3 (ok, force ka), 4 (ok, CL=0 seen)
+fn check_one_hdr req_off ulong ln ulong lend ulong to ulong
+  col = ln
+  while lt col lend bound 4096
+    c = get g_rbuf add req_off col
+    if eq c 58
+      break
+    end
+    if or eq c 32 eq c 9
+      ret 0
+    end
+    col = add col 1
+  end
+  if or eq col ln ge col lend
+    ret 0
+  end
+  v0 = add col 1
+  while lt v0 lend bound 256
+    vc = get g_rbuf add req_off v0
+    if and ne vc 32 ne vc 9
+      break
+    end
+    v0 = add v0 1
+  end
+  v1 = lend
+  while gt v1 v0 bound 256
+    vc = get g_rbuf add req_off sub v1 1
+    if and ne vc 32 ne vc 9
+      break
+    end
+    v1 = sub v1 1
+  end
+  if rb_ieq add req_off ln sub col ln t_h_te
+    ret 0
+  end
+  if rb_ieq add req_off ln sub col ln t_h_cl
+    if not check_cl_zero add req_off v0 sub v1 v0
+      ret 0
+    end
+    ret 4
+  end
+  if rb_ieq add req_off ln sub col ln t_h_conn
+    if rb_contains_tok add req_off v0 sub v1 v0 t_v_close
+      ret 2
+    end
+    if rb_contains_tok add req_off v0 sub v1 v0 t_v_ka
+      ret 3
+    end
+  end
+  ret 1
+end
+
+note scan_headers: validates all header lines for CWE-444 smuggling & extracts keep-alive flag.
+note Returns 0 if invalid (400), 1 if valid+close, 2 if valid+keep-alive.
+fn scan_headers req_off ulong start ulong hlen ulong def_ka bool to ulong
+  keep = ulong 0
+  if def_ka
+    keep = 1
+  end
+  cl_seen = ulong 0
+  ln = start
+  end_lim = sub hlen 2
+  while lt ln end_lim bound 256
+    lend = ln
+    while lt lend end_lim bound 4096
+      if eq get g_rbuf add req_off lend 13
+        break
+      end
+      lend = add lend 1
+    end
+    if eq lend ln
+      ret 0
+    end
+    hr = check_one_hdr req_off ln lend
+    if eq hr 0
+      ret 0
+    end
+    if eq hr 2
+      keep = 0
+    end
+    if eq hr 3
+      keep = 1
+    end
+    if eq hr 4
+      cl_seen = add cl_seen 1
+      if gt cl_seen 1
+        ret 0
+      end
+    end
+    ln = add lend 2
+  end
+  ret add keep 1
+end
+
+fn find_eol req_off ulong hlen ulong to ulong
+  i = ulong 0
+  while lt i hlen bound 4096
+    if eq get g_rbuf add req_off i 13
+      ret i
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn find_sp req_off ulong start ulong eol ulong to ulong
+  i = start
+  while lt i eol bound 4096
+    if eq get g_rbuf add req_off i 32
+      ret i
+    end
+    i = add i 1
+  end
+  ret eol
+end
+
+fn find_q req_off ulong p0 ulong p1 ulong to ulong
+  i = p0
+  while lt i p1 bound 4096
+    if eq get g_rbuf add req_off i 63
+      ret i
+    end
+    i = add i 1
+  end
+  ret p1
+end
+
+fn match_method req_off ulong sp1 ulong to ulong
+  if eq sp1 3
+    if eq get g_rbuf req_off 71
+      if eq get g_rbuf add req_off 1 69
+        if eq get g_rbuf add req_off 2 84
+          ret 1
+        end
+      end
+    end
+  end
+  if eq sp1 4
+    if eq get g_rbuf req_off 72
+      if eq get g_rbuf add req_off 1 69
+        if eq get g_rbuf add req_off 2 65
+          if eq get g_rbuf add req_off 3 68
+            ret 2
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end
+
+fn match_route req_off ulong p0 ulong p1 ulong keep ulong to ulong
+  qpos = find_q req_off p0 p1
+  plen = sub qpos p0
+  if rb_eq add req_off p0 plen t_p_json
+    if eq keep 1
+      ret T_JSON_KA
+    end
+    ret T_JSON_CL
+  end
+  if rb_eq add req_off p0 plen t_p_plain
+    if eq keep 1
+      ret T_PLAIN_KA
+    end
+    ret T_PLAIN_CL
+  end
+  if rb_eq add req_off p0 plen t_p_proof
+    ret T_PROOF
+  end
+  if rb_eq add req_off p0 plen t_p_health
+    if eq keep 1
+      ret T_HEALTH_KA
+    end
+    ret T_HEALTH_CL
+  end
+  if eq keep 1
+    ret T_404_KA
+  end
+  ret T_404_CL
+end
+
+note parse_request: sets S_PARSE_KEEP, S_PARSE_HEAD, S_PARSE_EOL; returns template kind (or T_PROOF)
+fn parse_request req_off ulong hlen ulong to ulong
+  put g_state S_PARSE_KEEP 0
+  put g_state S_PARSE_HEAD 0
+  eol = find_eol req_off hlen
+  put g_state S_PARSE_EOL eol
+  if lt eol 14
+    ret T_400
+  end
+  sp1 = find_sp req_off 0 eol
+  if or eq sp1 0 ge sp1 eol
+    ret T_400
+  end
+  mcode = match_method req_off sp1
+  p0 = add sp1 1
+  p1 = find_sp req_off p0 eol
+  if ge p1 eol
+    ret T_400
+  end
+  is_h11 = rb_eq add req_off add p1 1 sub eol add p1 1 t_h11
+  if not is_h11
+    if not rb_eq add req_off add p1 1 sub eol add p1 1 t_h10
+      ret T_400
+    end
+  end
+  if eq mcode 0
+    ret T_405
+  end
+  if not check_path_safe req_off p0 p1
+    ret T_400
+  end
+  hres = scan_headers req_off add eol 2 hlen is_h11
+  if eq hres 0
+    ret T_400
+  end
+  keep = sub hres 1
+  put g_state S_PARSE_KEEP keep
+  if eq mcode 2
+    put g_state S_PARSE_HEAD 1
+  end
+  ret match_route req_off p0 p1 keep
+end
+
+note ---- dynamic /proof FIPS 180-4 SHA-256 receipt builder ----
+
+fn pb_b base ulong p ulong c uchar to ulong
+  if lt p PBUF_SZ
+    put g_pbuf add base p c
+    ret add p 1
+  end
+  ret p
+end
+
+fn pb_txt base ulong p ulong s view uchar * to ulong
+  cur = p
+  for i ulong len s bound 128
+    cur = pb_b base cur get s i
+  end
+  ret cur
+end
+
+fn pb_crlf base ulong p ulong to ulong
+  cur = pb_b base p 13
+  ret pb_b base cur 10
+end
+
+fn pb_u64 base ulong p ulong v ulong to ulong
+  d = new uchar 24 0
+  k = ulong 24
+  n = v
+  if eq n 0
+    ret pb_b base p 48
+  end
+  while gt n 0 bound 24
+    k = sub k 1
+    put d k uchar add 48 rem n 10
+    n = div n 10
+  end
+  cur = p
+  while lt k 24 bound 24
+    cur = pb_b base cur get d k
+    k = add k 1
+  end
+  ret cur
+end
+
+fn u64_digits v ulong to ulong
+  if eq v 0
+    ret 1
+  end
+  c = ulong 0
+  n = v
+  while gt n 0 bound 24
+    c = add c 1
+    n = div n 10
+  end
+  ret c
+end
+
+fn proof_hash_req req_off ulong eol ulong seq ulong to void
+  inlen = eol
+  if gt inlen 128
+    inlen = 128
+  end
+  for i ulong inlen bound 128
+    put sh_dat i get g_rbuf add req_off i
+  end
+  put sh_dat inlen 124
+  m = add inlen 1
+  d = new uchar 24 0
+  k = ulong 24
+  sv = seq
+  while gt sv 0 bound 24
+    k = sub k 1
+    put d k uchar add 48 rem sv 10
+    sv = div sv 10
+  end
+  while lt k 24 bound 24
+    put sh_dat m get d k
+    m = add m 1
+    k = add k 1
+  end
+  sh_all m
+end
+
+fn build_proof bid ulong req_off ulong eol ulong keep ulong is_head ulong to ulong
+  seq = add get g_state S_SEQ 1
+  put g_state S_SEQ seq
+  proof_hash_req req_off eol seq
+  blen = add add len t_pr_pre 64 add len t_pr_mid add u64_digits seq len t_pr_end
+  base = mul bid PBUF_SZ
+  p = ulong 0
+  p = pb_txt base p t_http200
+  p = pb_crlf base p
+  p = pb_txt base p t_srv
+  p = pb_crlf base p
+  p = pb_txt base p t_ct_json
+  p = pb_crlf base p
+  p = pb_txt base p t_cl
+  p = pb_u64 base p blen
+  p = pb_crlf base p
+  if eq keep 1
+    p = pb_txt base p t_ka
+  else
+    p = pb_txt base p t_clse
+  end
+  p = pb_crlf base p
+  p = pb_crlf base p
+  if eq is_head 1
+    ret p
+  end
+  p = pb_txt base p t_pr_pre
+  for i ulong 32
+    b = uint get sh_dig i
+    p = pb_b base p sh_hexd shr b 4
+    p = pb_b base p sh_hexd and b 15
+  end
+  p = pb_txt base p t_pr_mid
+  p = pb_u64 base p seq
+  p = pb_txt base p t_pr_end
+  ret p
+end
+
+note ---- nonblocking send / queue / drain ----
+
+note send_resp: returns 0 (done & keep), 1 (queued POLLOUT), 2 (closed/done-close)
+fn send_resp slot ulong kind ulong keep ulong is_head ulong req_off ulong eol ulong to ulong
+  fd = get g_fd slot
+  bid = get g_bufid slot
+  if eq kind T_PROOF
+    tot = build_proof bid req_off eol keep is_head
+    base = mul bid PBUF_SZ
+    w = send fd g_pbuf base tot 0
+    if eq w long tot
+      if eq keep 0
+        conn_close slot
+        ret 2
+      end
+      ret 0
+    end
+    if lt w 0
+      if and ne w -11 ne w -4
+        conn_close slot
+        ret 2
+      end
+      w = 0
+    end
+    put g_wkind slot T_PROOF
+    put g_wpos slot ulong w
+    put g_wlen slot tot
+    put g_keep slot keep
+    pfd_set_ev slot 4
+    ret 1
+  end
+  toff = get g_toff kind
+  tot = get g_tlen kind
+  if eq is_head 1
+    tot = get g_thdr kind
+  end
+  w = send fd g_tpl toff tot 0
+  if eq w long tot
+    if eq keep 0
+      conn_close slot
+      ret 2
+    end
+    ret 0
+  end
+  if lt w 0
+    if and ne w -11 ne w -4
+      conn_close slot
+      ret 2
+    end
+    w = 0
+  end
+  put g_wkind slot kind
+  put g_wpos slot ulong w
+  put g_wlen slot tot
+  put g_keep slot keep
+  pfd_set_ev slot 4
+  ret 1
+end
+
+fn drain_write slot ulong to void
+  fd = get g_fd slot
+  kind = get g_wkind slot
+  wpos = get g_wpos slot
+  wlen = get g_wlen slot
+  left = sub wlen wpos
+  w = long 0
+  if eq kind T_PROOF
+    base = mul get g_bufid slot PBUF_SZ
+    w = send fd g_pbuf add base wpos left 0
+  else
+    toff = get g_toff kind
+    w = send fd g_tpl add toff wpos left 0
+  end
+  if lt w 0
+    if or eq w -11 eq w -4
+      ret
+    end
+    conn_close slot
+    ret
+  end
+  nw = add wpos ulong w
+  if lt nw wlen
+    put g_wpos slot nw
+    ret
+  end
+  put g_wkind slot 0
+  put g_wpos slot 0
+  put g_wlen slot 0
+  if eq get g_keep slot 0
+    conn_close slot
+    ret
+  end
+  pfd_set_ev slot 1
+  if gt get g_rlen slot 0
+    process_rbuf slot get g_time 0
+  end
+end
+
+fn shift_rbuf base ulong pos ulong rlen ulong to ulong
+  remb = sub rlen pos
+  if eq remb 0
+    ret 0
+  end
+  for i ulong remb bound 4096
+    put g_rbuf add base i get g_rbuf add base add pos i
+  end
+  ret remb
+end
+
+fn dispatch_one slot ulong req_off ulong hlen ulong to ulong
+  kind = parse_request req_off hlen
+  keep = get g_state S_PARSE_KEEP
+  is_head = get g_state S_PARSE_HEAD
+  eol = get g_state S_PARSE_EOL
+  put g_state S_REQS add get g_state S_REQS 1
+  if or eq kind T_400 or eq kind T_405 eq kind T_431
+    put g_state S_ERRS add get g_state S_ERRS 1
+  end
+  ret send_resp slot kind keep is_head req_off eol
+end
+
+fn process_rbuf slot ulong now long to void
+  base = mul get g_bufid slot RBUF_SZ
+  rlen = get g_rlen slot
+  pos = ulong 0
+  while lt pos rlen bound 64
+    hlen = scan_hdr base pos rlen
+    if eq hlen 0
+      put g_rlen slot shift_rbuf base pos rlen
+      ret
+    end
+    if eq hlen 1
+      put g_state S_ERRS add get g_state S_ERRS 1
+      x = send_resp slot T_400 0 0 add base pos 0
+      if eq x 0
+        conn_close slot
+      end
+      ret
+    end
+    if eq hlen 2
+      put g_state S_ERRS add get g_state S_ERRS 1
+      x = send_resp slot T_431 0 0 add base pos 0
+      if eq x 0
+        conn_close slot
+      end
+      ret
+    end
+    put g_hdrns slot 0
+    sr = dispatch_one slot add base pos hlen
+    pos = add pos hlen
+    if eq sr 2
+      ret
+    end
+    if eq sr 1
+      put g_rlen slot shift_rbuf base pos rlen
+      ret
+    end
+    if lt pos rlen
+      put g_hdrns slot now
+    end
+  end
+  put g_rlen slot shift_rbuf base pos rlen
+end
+
+fn handle_read slot ulong now long to void
+  fd = get g_fd slot
+  base = mul get g_bufid slot RBUF_SZ
+  rlen = get g_rlen slot
+  if ge rlen RBUF_SZ
+    put g_state S_ERRS add get g_state S_ERRS 1
+    x = send_resp slot T_431 0 0 base 0
+    if eq x 0
+      conn_close slot
+    end
+    ret
+  end
+  k = recv fd g_rbuf add base rlen sub RBUF_SZ rlen 0
+  if eq k 0
+    conn_close slot
+    ret
+  end
+  if lt k 0
+    if or eq k -11 eq k -4
+      ret
+    end
+    conn_close slot
+    ret
+  end
+  put g_rlen slot add rlen ulong k
+  put g_lastns slot now
+  if eq get g_hdrns slot 0
+    put g_hdrns slot now
+  end
+  process_rbuf slot now
+end
+
+note ---- Slowloris & idle connection reaper ----
+
+fn sweep_timeouts now long to void
+  nc = get g_state S_NCONNS
+  i = nc
+  while gt i 0 bound 1024
+    hdr0 = get g_hdrns i
+    evict = ulong 0
+    if gt hdr0 0
+      if ge sub now hdr0 HDR_TMO_NS
+        evict = 1
+      end
+    else
+      if ge sub now get g_lastns i IDLE_TMO_NS
+        evict = 2
+      end
+    end
+    if eq evict 1
+      put g_state S_TMOS add get g_state S_TMOS 1
+      x = send get g_fd i g_tpl get g_toff T_408 get g_tlen T_408 0
+      conn_close i
+    else
+      if eq evict 2
+        put g_state S_TMOS add get g_state S_TMOS 1
+        conn_close i
+      end
+    end
+    i = sub i 1
+  end
+end
+
+note ---- listener accept drain ----
+
+fn accept_burst lfd int now long to void
+  for b ulong 64
+    if ge get g_state S_NCONNS MAX_CONNS
+      pfd_set_ev 0 0
+      ret
+    end
+    cfd = accept lfd 526336
+    if lt cfd 0
+      ret
+    end
+    x = sockopt int cfd 6 1 g_one 0 4
+    conn_add int cfd now
+  end
+end
+
+note ---- socket setup & CLI parsing ----
+
+fn parse_port to ulong
+  if le argcnt 1
+    ret DEF_PORT
+  end
+  n = argread 1 g_arg 0 31
+  if le n 0
+    ret DEF_PORT
+  end
+  v = ulong 0
+  for i ulong ulong n bound 16
+    c = get g_arg i
+    if or lt c 48 gt c 57
+      ret DEF_PORT
+    end
+    v = add mul v 10 ulong sub c 48
+    if gt v 65535
+      ret DEF_PORT
+    end
+  end
+  if lt v 1024
+    ret DEF_PORT
+  end
+  ret v
+end
+
+fn make_listener port ulong to long
+  fd = socknew 2 526337 0
+  if lt fd 0
+    ret fd
+  end
+  put g_one 0 1
+  r = sockopt int fd 1 2 g_one 0 4
+  x = sockopt int fd 1 15 g_one 0 4
+  x = sockopt int fd 6 1 g_one 0 4
+  put g_saddr 0 2
+  put g_saddr 1 0
+  put g_saddr 2 uchar shr port 8
+  put g_saddr 3 uchar and port 255
+  put g_saddr 4 127
+  put g_saddr 5 0
+  put g_saddr 6 0
+  put g_saddr 7 1
+  if eq r 0
+    r = bind int fd g_saddr 0 16
+  end
+  if eq r 0
+    r = listen int fd LISTEN_BACKLOG
+  end
+  if ne r 0
+    x = fclose int fd
+    ret r
+  end
+  ret fd
+end
+
+fn log_started port ulong to void
+  p = ulong 0
+  for i ulong len t_msg_listen bound 64
+    put g_log p get t_msg_listen i
+    p = add p 1
+  end
+  d = new uchar 16 0
+  k = ulong 16
+  n = port
+  while gt n 0 bound 16
+    k = sub k 1
+    put d k uchar add 48 rem n 10
+    n = div n 10
+  end
+  while lt k 16 bound 16
+    put g_log p get d k
+    p = add p 1
+    k = add k 1
+  end
+  put g_log p 10
+  p = add p 1
+  x = write 2 g_log 0 p
+end
+
+fn dispatch_ready nc ulong nready ulong lfd int now long to void
+  remr = nready
+  lrev = pfd_rev 0
+  if ne lrev 0
+    remr = sub remr 1
+  end
+  i = nc
+  while and gt i 0 gt remr 0 bound 1024
+    rev = pfd_rev i
+    if ne rev 0
+      remr = sub remr 1
+      if ne and rev 40 0
+        conn_close i
+      else
+        if ne and rev 4 0
+          drain_write i
+        else
+          if ne and rev 1 0
+            handle_read i now
+          else
+            if ne and rev 16 0
+              conn_close i
+            end
+          end
+        end
+      end
+    end
+    i = sub i 1
+  end
+  if ne and lrev 1 0
+    accept_burst lfd now
+  end
+end
+
+fn main to int
+  init_templates
+  init_freelist
+  sh_init
+  port = parse_port
+  put g_state S_PORT port
+  lfd = make_listener port
+  if lt lfd 0
+    x = write 2 t_msg_err 0 len t_msg_err
+    ret 2
+  end
+  put g_state S_LFD ulong lfd
+  put g_fd 0 int lfd
+  pfd_set 0 int lfd 1
+  now = monons
+  put g_time 0 now
+  put g_time 1 now
+  put g_state S_RUN 1
+  log_started port
+
+  while eq get g_state S_RUN 1 bound 9223372036854775807
+    nc = get g_state S_NCONNS
+    tmo = long 1000000000
+    if gt nc 0
+      tmo = SWEEP_NS
+    end
+    nready = pollfds g_pfd 0 mul add nc 1 8 tmo
+    tk = add get g_state S_TICK 1
+    put g_state S_TICK tk
+    if or le nready 0 eq and tk 31 0
+      now = monons
+      put g_time 0 now
+    else
+      now = get g_time 0
+    end
+    if gt nready 0
+      dispatch_ready nc ulong nready int lfd now
+    end
+    if ge sub now get g_time 1 SWEEP_NS
+      put g_time 1 now
+      if gt get g_state S_NCONNS 0
+        sweep_timeouts now
+      end
+    end
+  end
+  ret 0
+end

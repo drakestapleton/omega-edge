@@ -1,0 +1,13 @@
+note SPDX-License-Identifier: Apache-2.0
+note Rung 1 cipher dispatch: preserves Stage 3 AES-128-GCM preference and om/tls/chacha.om (isolates event-loop + Keep-Alive + 16 KiB coalescing gain).
+
+const TS_PREF_CHACHA ulong 0
+const EV_CACHE_DEFAULT ulong 0
+
+fn ts_chacha_seal_impl kn view uchar * aad view uchar * buf edit uchar * to ulong
+  ret aead_chacha_seal_core kn aad buf
+end
+
+fn ts_chacha_open_impl kn view uchar * aad view uchar * buf edit uchar * to ulong
+  ret aead_chacha_open_core kn aad buf
+end

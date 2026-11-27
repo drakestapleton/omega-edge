@@ -1,0 +1,1522 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/chacha_fast.om: Constant-time register-hot pure seeded-OM-2 RFC 8439 AEAD_CHACHA20_POLY1305.
+note Zero C, zero libc, zero per-round/per-block function calls, direct in-place XOR and zero-copy Poly1305.
+note Compatible with om/tls/chacha.om (distinct ccf_* symbols; exposes ccf_aead_seal_core / ccf_aead_open_core).
+
+fn ccf_ld32 a view uchar * o ulong to uint inline
+  x = uint get a add o 3
+  x = or shl x 8 uint get a add o 2
+  x = or shl x 8 uint get a add o 1
+  ret or shl x 8 uint get a o
+end
+
+fn ccf_qr x edit uint 16 q ulong to void inline
+  a = get x and q 15
+  b = get x and shr q 8 15
+  c = get x and shr q 16 15
+  d = get x and shr q 24 15
+  a = add a b
+  d = rotl xor d a 16
+  c = add c d
+  b = rotl xor b c 12
+  a = add a b
+  d = rotl xor d a 8
+  c = add c d
+  b = rotl xor b c 7
+  put x and q 15 a
+  put x and shr q 8 15 b
+  put x and shr q 16 15 c
+  put x and shr q 24 15 d
+end
+
+fn ccf_init s edit uint 16 kn view uchar * ctr ulong to void
+  put s 0 0x61707865
+  put s 1 0x3320646e
+  put s 2 0x79622d32
+  put s 3 0x6b206574
+  for i ulong 8 unroll
+    put s add i 4 ccf_ld32 kn mul i 4
+  end
+  put s 12 uint ctr
+  for i ulong 3 unroll
+    put s add i 13 ccf_ld32 kn add mul i 4 32
+  end
+end
+
+fn ccf_rounds_w w edit uint 16 to void
+  x0 = get w 0
+  x1 = get w 1
+  x2 = get w 2
+  x3 = get w 3
+  x4 = get w 4
+  x5 = get w 5
+  x6 = get w 6
+  x7 = get w 7
+  x8 = get w 8
+  x9 = get w 9
+  x10 = get w 10
+  x11 = get w 11
+  d = uint 0
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  d = get w 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 16
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 12
+  x0 = add x0 x4
+  d = xor d x0
+  d = rotl d 8
+  x8 = add x8 d
+  x4 = xor x4 x8
+  x4 = rotl x4 7
+  put w 12 d
+  d = get w 13
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 16
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 12
+  x1 = add x1 x5
+  d = xor d x1
+  d = rotl d 8
+  x9 = add x9 d
+  x5 = xor x5 x9
+  x5 = rotl x5 7
+  put w 13 d
+  d = get w 14
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 16
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 12
+  x2 = add x2 x6
+  d = xor d x2
+  d = rotl d 8
+  x10 = add x10 d
+  x6 = xor x6 x10
+  x6 = rotl x6 7
+  put w 14 d
+  d = get w 15
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 16
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 12
+  x3 = add x3 x7
+  d = xor d x3
+  d = rotl d 8
+  x11 = add x11 d
+  x7 = xor x7 x11
+  x7 = rotl x7 7
+  put w 15 d
+  d = get w 15
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 16
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 12
+  x0 = add x0 x5
+  d = xor d x0
+  d = rotl d 8
+  x10 = add x10 d
+  x5 = xor x5 x10
+  x5 = rotl x5 7
+  put w 15 d
+  d = get w 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 16
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 12
+  x1 = add x1 x6
+  d = xor d x1
+  d = rotl d 8
+  x11 = add x11 d
+  x6 = xor x6 x11
+  x6 = rotl x6 7
+  put w 12 d
+  d = get w 13
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 16
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 12
+  x2 = add x2 x7
+  d = xor d x2
+  d = rotl d 8
+  x8 = add x8 d
+  x7 = xor x7 x8
+  x7 = rotl x7 7
+  put w 13 d
+  d = get w 14
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 16
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 12
+  x3 = add x3 x4
+  d = xor d x3
+  d = rotl d 8
+  x9 = add x9 d
+  x4 = xor x4 x9
+  x4 = rotl x4 7
+  put w 14 d
+  put w 0 x0
+  put w 1 x1
+  put w 2 x2
+  put w 3 x3
+  put w 4 x4
+  put w 5 x5
+  put w 6 x6
+  put w 7 x7
+  put w 8 x8
+  put w 9 x9
+  put w 10 x10
+  put w 11 x11
+end
+
+fn ccf_rounds s view uint 16 w edit uint 16 to void
+  for i ulong 16 unroll
+    put w i get s i
+  end
+  ccf_rounds_w w
+end
+
+fn ccf_xor_blk s view uint 16 w edit uint 16 buf edit uchar * o ulong to void
+  ccf_rounds s w
+  x = uint 0
+  q = ulong 0
+  for i ulong 16 unroll
+    x = add get w i get s i
+    q = add o mul i 4
+    put buf q xor get buf q uchar and x 0xff
+    put buf add q 1 xor get buf add q 1 uchar and shr x 8 0xff
+    put buf add q 2 xor get buf add q 2 uchar and shr x 16 0xff
+    put buf add q 3 xor get buf add q 3 uchar shr x 24
+  end
+end
+
+note Direct in-place XOR of full 64-byte blocks (zero ks[] intermediate)
+fn ccf_xor_full s edit uint 16 w edit uint 16 buf edit uchar * nblocks ulong to void
+  for blk ulong nblocks bound 65536
+    ccf_xor_blk s w buf shl blk 6
+    put s 12 add get s 12 1
+  end
+end
+
+fn ccf_xor_tail s edit uint 16 w edit uint 16 buf edit uchar * o ulong remb ulong to void
+  ks = new uchar 64 0
+  ccf_rounds s w
+  for i ulong 16 unroll
+    x = add get w i get s i
+    put ks mul i 4 uchar and x 0xff
+    put ks add mul i 4 1 uchar and shr x 8 0xff
+    put ks add mul i 4 2 uchar and shr x 16 0xff
+    put ks add mul i 4 3 uchar shr x 24
+  end
+  for i ulong remb bound 64
+    q = add o i
+    put buf q xor get buf q get ks i
+  end
+  for i ulong 64 unroll
+    put ks i 0
+  end
+end
+
+note Generate 32-byte Poly1305 one-time key pk (block 0, only first 8 words serialized)
+fn ccf_otk kn view uchar * pk edit uchar 32 to void
+  s = new uint 16 0
+  w = new uint 16 0
+  ccf_init s kn 0
+  ccf_rounds s w
+  for i ulong 8 unroll
+    x = add get w i get s i
+    put pk mul i 4 uchar and x 0xff
+    put pk add mul i 4 1 uchar and shr x 8 0xff
+    put pk add mul i 4 2 uchar and shr x 16 0xff
+    put pk add mul i 4 3 uchar shr x 24
+  end
+  for i ulong 16 unroll
+    put s i 0
+    put w i 0
+  end
+end
+
+fn ccf_xor kn view uchar * ctr ulong buf edit uchar * to void
+  s = new uint 16 0
+  w = new uint 16 0
+  n = len buf
+  ccf_init s kn ctr
+  nb = shr n 6
+  if gt nb 0
+    ccf_xor_full s w buf nb
+  end
+  remb = and n 63
+  if gt remb 0
+    ccf_xor_tail s w buf shl nb 6 remb
+  end
+  for i ulong 16 unroll
+    put s i 0
+    put w i 0
+  end
+end
+
+note ---- Register-hot zero-copy Poly1305 (RFC 8439, 26-bit limbs, constant-time) ----
+
+fn ccf_poly_init p edit ulong 24 kd view uchar 32 to void
+  c = new uchar 16 0
+  for i ulong 16 unroll
+    put c i get kd i
+  end
+  put c 3 and get c 3 15
+  put c 7 and get c 7 15
+  put c 11 and get c 11 15
+  put c 15 and get c 15 15
+  put c 4 and get c 4 252
+  put c 8 and get c 8 252
+  put c 12 and get c 12 252
+  put p 0 and ulong ccf_ld32 c 0 0x3ffffff
+  put p 1 and shr ulong ccf_ld32 c 3 2 0x3ffffff
+  put p 2 and shr ulong ccf_ld32 c 6 4 0x3ffffff
+  put p 3 and shr ulong ccf_ld32 c 9 6 0x3ffffff
+  put p 4 shr ulong ccf_ld32 c 12 8
+  for i ulong 4 unroll
+    put p add i 5 mul get p add i 1 5
+    put p add i 19 ulong ccf_ld32 kd add mul i 4 16
+  end
+  for i ulong 5 unroll
+    put p add i 9 0
+  end
+  for i ulong 16 unroll
+    put c i 0
+  end
+end
+
+note Process nblocks full 16-byte blocks directly from m[0 .. nblocks*16) with h0..h4 in registers!
+fn ccf_poly_blocks p edit ulong 24 m view uchar * nblocks ulong to void
+  h0 = get p 9
+  h1 = get p 10
+  h2 = get p 11
+  h3 = get p 12
+  h4 = get p 13
+  d = ulong 0
+  c = ulong 0
+  for blk ulong nblocks bound 65536
+    c = shl blk 4
+    d = ulong get m add c 7
+    d = or shl d 8 ulong get m add c 6
+    d = or shl d 8 ulong get m add c 5
+    d = or shl d 8 ulong get m add c 4
+    d = or shl d 8 ulong get m add c 3
+    d = or shl d 8 ulong get m add c 2
+    d = or shl d 8 ulong get m add c 1
+    d = or shl d 8 ulong get m c
+    h0 = add h0 and d 0x3ffffff
+    h1 = add h1 and shr d 26 0x3ffffff
+    put p 18 shr d 52
+    d = ulong get m add c 15
+    d = or shl d 8 ulong get m add c 14
+    d = or shl d 8 ulong get m add c 13
+    d = or shl d 8 ulong get m add c 12
+    d = or shl d 8 ulong get m add c 11
+    d = or shl d 8 ulong get m add c 10
+    d = or shl d 8 ulong get m add c 9
+    d = or shl d 8 ulong get m add c 8
+    c = or get p 18 shl d 12
+    h2 = add h2 and c 0x3ffffff
+    h3 = add h3 and shr d 14 0x3ffffff
+    h4 = add h4 or shr d 40 0x1000000
+    d = mul h0 get p 0
+    d = add d mul h1 get p 8
+    d = add d mul h2 get p 7
+    d = add d mul h3 get p 6
+    put p 14 add d mul h4 get p 5
+    d = mul h0 get p 1
+    d = add d mul h1 get p 0
+    d = add d mul h2 get p 8
+    d = add d mul h3 get p 7
+    put p 15 add d mul h4 get p 6
+    d = mul h0 get p 2
+    d = add d mul h1 get p 1
+    d = add d mul h2 get p 0
+    d = add d mul h3 get p 8
+    put p 16 add d mul h4 get p 7
+    d = mul h0 get p 3
+    d = add d mul h1 get p 2
+    d = add d mul h2 get p 1
+    d = add d mul h3 get p 0
+    put p 17 add d mul h4 get p 8
+    d = mul h0 get p 4
+    d = add d mul h1 get p 3
+    d = add d mul h2 get p 2
+    d = add d mul h3 get p 1
+    d = add d mul h4 get p 0
+    h0 = and get p 14 0x3ffffff
+    c = add get p 15 shr get p 14 26
+    h1 = and c 0x3ffffff
+    c = add get p 16 shr c 26
+    h2 = and c 0x3ffffff
+    c = add get p 17 shr c 26
+    h3 = and c 0x3ffffff
+    c = add d shr c 26
+    h4 = and c 0x3ffffff
+    c = add h0 mul shr c 26 5
+    h0 = and c 0x3ffffff
+    h1 = add h1 shr c 26
+  end
+  put p 9 h0
+  put p 10 h1
+  put p 11 h2
+  put p 12 h3
+  put p 13 h4
+end
+
+fn ccf_poly_one p edit ulong 24 b view uchar 16 to void
+  ccf_poly_blocks p b 1
+end
+
+fn ccf_poly_feed p edit ulong 24 m view uchar * to void
+  b = new uchar 16 0
+  n = len m
+  nb = shr n 4
+  if gt nb 0
+    ccf_poly_blocks p m nb
+  end
+  remb = and n 15
+  if gt remb 0
+    o = shl nb 4
+    for i ulong remb bound 16
+      put b i get m add o i
+    end
+    ccf_poly_one p b
+    for i ulong 16 unroll
+      put b i 0
+    end
+  end
+end
+
+fn ccf_poly_finish p edit ulong 24 o edit uchar 32 to void
+  c = ulong 0
+  d = ulong 0
+  for i ulong 4 unroll
+    d = add get p add i 10 c
+    put p add i 10 and d 0x3ffffff
+    c = shr d 26
+  end
+  d = add get p 9 mul c 5
+  put p 9 and d 0x3ffffff
+  put p 10 add get p 10 shr d 26
+  c = 5
+  for i ulong 4 unroll
+    d = add get p add i 9 c
+    put p add i 14 and d 0x3ffffff
+    c = shr d 26
+  end
+  d = sub add get p 13 c 0x4000000
+  put p 18 d
+  m = sub shr d 63 1
+  for i ulong 5 unroll
+    put p add i 9 or and get p add i 9 not m and get p add i 14 m
+  end
+  a = add get p 9 shl get p 10 26
+  f = add and a 0xffffffff get p 19
+  put p 14 and f 0xffffffff
+  a = add shr a 32 shl get p 11 20
+  f = add add and a 0xffffffff get p 20 shr f 32
+  put p 15 and f 0xffffffff
+  a = add shr a 32 shl get p 12 14
+  f = add add and a 0xffffffff get p 21 shr f 32
+  put p 16 and f 0xffffffff
+  a = add shr a 32 shl get p 13 8
+  f = add add and a 0xffffffff get p 22 shr f 32
+  put p 17 and f 0xffffffff
+  for i ulong 4 unroll
+    x = get p add i 14
+    put o mul i 4 uchar and x 0xff
+    put o add mul i 4 1 uchar and shr x 8 0xff
+    put o add mul i 4 2 uchar and shr x 16 0xff
+    put o add mul i 4 3 uchar and shr x 24 0xff
+  end
+end
+
+fn ccf_poly_mac pk edit uchar 32 aad view uchar * ct view uchar * to void
+  p = new ulong 24 0
+  b = new uchar 16 0
+  ccf_poly_init p pk
+  ccf_poly_feed p aad
+  ccf_poly_feed p ct
+  al = len aad
+  cl = len ct
+  for i ulong 8 unroll
+    put b i uchar and shr al mul i 8 0xff
+    put b add i 8 uchar and shr cl mul i 8 0xff
+  end
+  ccf_poly_one p b
+  ccf_poly_finish p pk
+  for i ulong 16 unroll
+    put pk add i 16 0
+  end
+  for i ulong 24 unroll
+    put p i 0
+  end
+  for i ulong 16 unroll
+    put b i 0
+  end
+end
+
+note RFC 8439 AEAD_CHACHA20_POLY1305 seal (core, no dit; caller manages runtime dit/scrub)
+fn ccf_aead_seal_core kn view uchar * aad view uchar * buf edit uchar * to ulong
+  pk = new uchar 32 0
+  if or ne len kn 44 lt len buf 16
+    ret 2
+  end
+  m = sub len buf 16
+  ccf_otk kn pk
+  ccf_xor kn 1 part buf 0 m
+  ccf_poly_mac pk aad view part buf 0 m
+  for i ulong 16 unroll
+    put buf add m i get pk i
+    put pk i 0
+  end
+  ret 0
+end
+
+note RFC 8439 AEAD_CHACHA20_POLY1305 open (core, no dit; constant-time tag verify before decrypt)
+fn ccf_aead_open_core kn view uchar * aad view uchar * buf edit uchar * to ulong
+  pk = new uchar 32 0
+  if or ne len kn 44 lt len buf 16
+    ret 2
+  end
+  m = sub len buf 16
+  ccf_otk kn pk
+  ccf_poly_mac pk aad view part buf 0 m
+  d = uchar 0
+  for i ulong 16 unroll
+    d = or d xor get pk i get buf add m i
+    put pk i 0
+  end
+  if ne d 0
+    for i ulong m bound 65536
+      put buf i 0
+    end
+    ret 1
+  end
+  ccf_xor kn 1 part buf 0 m
+  ret 0
+end

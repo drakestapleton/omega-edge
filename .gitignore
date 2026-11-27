@@ -1,0 +1,10 @@
+bin/
+certs/
+*.tmp
+*.crt
+*.key
+*.pem
+om/.build_*.om
+.DS_Store
+__pycache__/
+*.pyc

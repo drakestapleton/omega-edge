@@ -1,0 +1,1803 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/tls_server.om: Pure seeded-OM-2 RFC 8446 TLS 1.3 Server Handshake, PEM Cert/Key Loader,
+note and Bidirectional AEAD Record Layer (AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305).
+note Composed after: om/tls/{sha2,hkdf,x25519,aesgcm,chacha,ec,ecdh}.om + om/ecdsa_sign.om.
+
+const TS_SUITE_AES128 ulong 4865
+const TS_SUITE_AES256 ulong 4866
+const TS_SUITE_CHACHA ulong 4867
+
+const TS_MAX_CERTS ulong 4
+const TS_CERT_CAP ulong 32768
+const TS_IO_TMO long 5000000000
+
+const TS_F_FD ulong 0
+const TS_F_SUITE ulong 1
+const TS_F_ALG ulong 2
+const TS_F_HLEN ulong 3
+const TS_F_KLEN ulong 4
+const TS_F_ALPN ulong 5
+const TS_F_SIDLEN ulong 6
+const TS_F_SNILEN ulong 7
+const TS_F_WENC ulong 8
+const TS_F_RENC ulong 9
+const TS_F_WSEQ ulong 10
+const TS_F_RSEQ ulong 11
+const TS_F_CCS_SEEN ulong 12
+const TS_F_NCERTS ulong 13
+const TS_F_CLOSED ulong 14
+const TS_F_VHOST ulong 15
+
+global g_ts_v ulong 16
+global g_ts_has_dit ulong 2
+global g_ts_dit_init ulong 2
+text ts_t_cpuinfo "/proc/cpuinfo"
+text ts_t_feat "Features"
+global g_ts_dl long 2
+global g_ts_iotmo long 2
+global g_ts_priv uchar 32
+global g_ts_certs uchar 32768
+global g_ts_coff ulong 4
+global g_ts_clen ulong 4
+
+global g_ts_sid uchar 32
+global g_ts_sni uchar 256
+global g_ts_cxpub uchar 32
+global g_ts_sxpub uchar 32
+global g_ts_shared uchar 32
+global g_ts_tr ulong 40
+
+global g_ts_hssec uchar 48
+global g_ts_chsts uchar 48
+global g_ts_shsts uchar 48
+global g_ts_wkey uchar 32
+global g_ts_wiv uchar 12
+global g_ts_rkey uchar 32
+global g_ts_riv uchar 12
+
+global g_ts_rbuf uchar 16645
+global g_ts_wbuf uchar 16645
+global g_ts_pbuf uchar 16645
+global g_ts_ppos ulong 2
+global g_ts_plen ulong 2
+
+text ts_t_pem_c0 "-----BEGIN CERTIFICATE-----"
+text ts_t_pem_c1 "-----END CERTIFICATE-----"
+text ts_t_pem_k0 "-----BEGIN "
+text ts_t_pem_k1 "-----END "
+text ts_t_tls13 "tls13 "
+text ts_t_lab_der "derived"
+text ts_t_lab_chs "c hs traffic"
+text ts_t_lab_shs "s hs traffic"
+text ts_t_lab_cap "c ap traffic"
+text ts_t_lab_sap "s ap traffic"
+text ts_t_lab_key "key"
+text ts_t_lab_iv "iv"
+text ts_t_lab_fin "finished"
+text ts_t_cv_ctx "TLS 1.3, server CertificateVerify"
+text ts_t_alpn_h1 "http/1.1"
+text ts_t_sni_aienos_w "www.aienos.com"
+text ts_t_sni_aienos_a "aienos.com"
+text ts_t_sni_ip "interplane.io"
+text ts_t_sni_wip "www.interplane.io"
+text ts_t_sni_hop "hopbot.org"
+text ts_t_sni_whop "www.hopbot.org"
+text ts_t_sni_loc "localhost"
+
+note ---- PEM Base64 & ASN.1 DER ECDSA P-256 key/cert loaders ----
+
+fn ts_b64_val c uchar to long
+  if and ge c 65 le c 90
+    ret long sub c 65
+  end
+  if and ge c 97 le c 122
+    ret add 26 long sub c 97
+  end
+  if and ge c 48 le c 57
+    ret add 52 long sub c 48
+  end
+  if eq c 43
+    ret 62
+  end
+  if eq c 47
+    ret 63
+  end
+  if eq c 61
+    ret -2
+  end
+  if or eq c 10 or eq c 13 or eq c 32 eq c 9
+    ret -1
+  end
+  ret -3
+end
+
+fn ts_b64_dec src view uchar * p0 ulong p1 ulong dst edit uchar * to long
+  acc = ulong 0
+  bits = ulong 0
+  outp = ulong 0
+  p = p0
+  while lt p p1 bound 65536
+    v = ts_b64_val get src p
+    p = add p 1
+    if eq v -1
+      continue
+    end
+    if eq v -2
+      break
+    end
+    if lt v 0
+      ret -1
+    end
+    acc = or shl acc 6 ulong v
+    bits = add bits 6
+    if ge bits 8
+      bits = sub bits 8
+      if ge outp len dst
+        ret -1
+      end
+      b = and shr acc bits 255
+      put dst outp uchar b
+      outp = add outp 1
+    end
+  end
+  ret long outp
+end
+
+fn ts_find_pat buf view uchar * start ulong n ulong pat view uchar * to long
+  pl = len pat
+  if or eq pl 0 gt add start pl n
+    ret -1
+  end
+  lim = add sub n pl 1
+  i = start
+  while lt i lim bound 65536
+    ok = true
+    for j ulong pl bound 64
+      if ne get buf add i j get pat j
+        ok = false
+        break
+      end
+    end
+    if ok
+      ret long i
+    end
+    i = add i 1
+  end
+  ret -1
+end
+
+fn ts_skip_line buf view uchar * p0 ulong n ulong to ulong
+  p = p0
+  while lt p n bound 65536
+    c = get buf p
+    p = add p 1
+    if eq c 10
+      ret p
+    end
+  end
+  ret n
+end
+
+fn ts_read_file path view uchar * dst edit uchar * to long
+  cap = len dst
+  fd = fopen path 0 len path 559104 0
+  if lt fd 0
+    ret -1
+  end
+  tot = ulong 0
+  while lt tot cap bound 256
+    k = read int fd dst tot sub cap tot
+    if eq k 0
+      break
+    end
+    if lt k 0
+      x = fclose int fd
+      ret -1
+    end
+    tot = add tot ulong k
+  end
+  x = fclose int fd
+  ret long tot
+end
+
+fn ts_store_cert der view uchar * udl ulong nc ulong coff ulong to ulong
+  if gt add coff udl TS_CERT_CAP
+    ret 0
+  end
+  for i ulong udl bound 8192
+    put g_ts_certs add coff i get der i
+  end
+  put g_ts_coff nc coff
+  put g_ts_clen nc udl
+  ret add coff udl
+end
+
+fn ts_decode_one_cert pem view uchar * pos ulong un ulong nc ulong coff ulong to long
+  der = new uchar 8192 0
+  b0 = ts_find_pat pem pos un ts_t_pem_c0
+  if lt b0 0
+    ret 0
+  end
+  if ge nc TS_MAX_CERTS
+    ret -2
+  end
+  bs = ts_skip_line pem ulong b0 un
+  e0 = ts_find_pat pem bs un ts_t_pem_c1
+  if lt e0 0
+    ret -3
+  end
+  dl = ts_b64_dec pem bs ulong e0 der
+  if le dl 0
+    ret -4
+  end
+  ncoff = ts_store_cert der ulong dl nc coff
+  if eq ncoff 0
+    ret -5
+  end
+  put g_ts_v TS_F_NCERTS add nc 1
+  ret long ts_skip_line pem ulong e0 un
+end
+
+fn ts_load_pem_certs path view uchar * to ulong
+  pem = new uchar 32768 0
+  n = ts_read_file path pem
+  if le n 0
+    ret 1
+  end
+  pos = ulong 0
+  nc = ulong 0
+  coff = ulong 0
+  while lt pos ulong n bound 8
+    nxt = ts_decode_one_cert pem pos ulong n nc coff
+    if eq nxt 0
+      break
+    end
+    if lt nxt 0
+      ret 2
+    end
+    coff = add coff get g_ts_clen nc
+    nc = add nc 1
+    pos = ulong nxt
+  end
+  if eq nc 0
+    ret 6
+  end
+  ret 0
+end
+
+fn ts_der_tlv buf view uchar * p ulong endp ulong tag uchar outv edit ulong 2 to ulong
+  if ge add p 2 endp
+    ret 0
+  end
+  if ne get buf p tag
+    ret 0
+  end
+  lb = ulong get buf add p 1
+  if lt lb 128
+    vp = add p 2
+    if gt add vp lb endp
+      ret 0
+    end
+    put outv 0 vp
+    put outv 1 lb
+    ret 1
+  end
+  if eq lb 129
+    if ge add p 3 endp
+      ret 0
+    end
+    vl = ulong get buf add p 2
+    vp = add p 3
+    if gt add vp vl endp
+      ret 0
+    end
+    put outv 0 vp
+    put outv 1 vl
+    ret 1
+  end
+  if eq lb 130
+    if ge add p 4 endp
+      ret 0
+    end
+    vl = or shl ulong get buf add p 2 8 ulong get buf add p 3
+    vp = add p 4
+    if gt add vp vl endp
+      ret 0
+    end
+    put outv 0 vp
+    put outv 1 vl
+    ret 1
+  end
+  ret 0
+end
+
+fn ts_copy_pad32 buf view uchar * kp ulong kl ulong d32 edit uchar 32 to void
+  for i ulong 32
+    put d32 i 0
+  end
+  pad = sub 32 kl
+  for i ulong kl bound 32
+    put d32 add pad i get buf add kp i
+  end
+end
+
+fn ts_parse_sec1 buf view uchar * p0 ulong endp ulong d32 edit uchar 32 to ulong
+  tv = new ulong 2 0
+  if eq ts_der_tlv buf p0 endp 48 tv 0
+    ret 1
+  end
+  p = get tv 0
+  sendp = add p get tv 1
+  if eq ts_der_tlv buf p sendp 2 tv 0
+    ret 2
+  end
+  if or ne get tv 1 1 ne get buf get tv 0 1
+    ret 3
+  end
+  p = add get tv 0 get tv 1
+  if eq ts_der_tlv buf p sendp 4 tv 0
+    ret 4
+  end
+  if or eq get tv 1 0 gt get tv 1 32
+    ret 5
+  end
+  ts_copy_pad32 buf get tv 0 get tv 1 d32
+  ret 0
+end
+
+fn ts_parse_pkcs8 buf view uchar * p0 ulong endp ulong d32 edit uchar 32 to ulong
+  tv = new ulong 2 0
+  if eq ts_der_tlv buf p0 endp 48 tv 0
+    ret 1
+  end
+  sp = get tv 0
+  sendp = add sp get tv 1
+  if eq ts_der_tlv buf sp sendp 2 tv 0
+    ret 2
+  end
+  if or ne get tv 1 1 ne get buf get tv 0 0
+    ret 3
+  end
+  p = add get tv 0 get tv 1
+  if eq ts_der_tlv buf p sendp 48 tv 0
+    ret 4
+  end
+  p = add get tv 0 get tv 1
+  if eq ts_der_tlv buf p sendp 4 tv 0
+    ret 5
+  end
+  ret ts_parse_sec1 buf get tv 0 add get tv 0 get tv 1 d32
+end
+
+fn ts_is_ws c uchar to bool
+  if or eq c 32 or eq c 9 or eq c 10 eq c 13
+    ret true
+  end
+  ret false
+end
+
+fn ts_match_dit_tok buf view uchar 8192 p ulong un ulong to bool
+  if not ts_is_ws get buf p
+    ret false
+  end
+  if ne get buf add p 1 100
+    ret false
+  end
+  if ne get buf add p 2 105
+    ret false
+  end
+  if ne get buf add p 3 116
+    ret false
+  end
+  q = add p 4
+  if ge q un
+    ret true
+  end
+  ret ts_is_ws get buf q
+end
+
+fn ts_detect_dit to void
+  if eq get g_ts_dit_init 0 1
+    ret
+  end
+  put g_ts_dit_init 0 1
+  put g_ts_has_dit 0 0
+  buf = new uchar 8192 0
+  fd = fopen ts_t_cpuinfo 0 len ts_t_cpuinfo 524288 0
+  if lt fd 0
+    ret
+  end
+  n = read int fd buf 0 8192
+  x = fclose int fd
+  if le n 0
+    ret
+  end
+  un = ulong n
+  fp = ts_find_pat buf 0 un ts_t_feat
+  if lt fp 0
+    ret
+  end
+  p = ulong fp
+  while lt add p 4 un bound 8192
+    if eq get buf p 10
+      ret
+    end
+    if ts_match_dit_tok buf p un
+      put g_ts_has_dit 0 1
+      ret
+    end
+    p = add p 1
+  end
+end
+
+fn ts_dit_enter to int
+  if eq get g_ts_has_dit 0 1
+    p = dit 1
+    ret int p
+  end
+  ret 0
+end
+
+fn ts_dit_leave prev int to void
+  if eq get g_ts_has_dit 0 1
+    z = dit prev
+  end
+end
+
+fn ts_key_from_der der view uchar * udl ulong to ulong
+  d32 = new uchar 32 0
+  pub = new uchar 65 0
+  rc = ts_parse_sec1 der 0 udl d32
+  if ne rc 0
+    rc = ts_parse_pkcs8 der 0 udl d32
+  end
+  if ne rc 0
+    for i ulong 32
+      put d32 i 0
+    end
+    ret 5
+  end
+  ts_detect_dit
+  prev = ts_dit_enter
+  prc = ecdh_pub_core d32 pub
+  ts_dit_leave prev
+  if ne prc 0
+    for i ulong 32
+      put d32 i 0
+    end
+    ret 6
+  end
+  for i ulong 32
+    put g_ts_priv i get d32 i
+    put d32 i 0
+  end
+  ret 0
+end
+
+fn ts_load_pem_key path view uchar * to ulong
+  pem = new uchar 4096 0
+  der = new uchar 2048 0
+  n = ts_read_file path pem
+  if le n 0
+    ret 1
+  end
+  b0 = ts_find_pat pem 0 ulong n ts_t_pem_k0
+  if lt b0 0
+    ret 2
+  end
+  bs = ts_skip_line pem ulong b0 ulong n
+  e0 = ts_find_pat pem bs ulong n ts_t_pem_k1
+  if lt e0 0
+    ret 3
+  end
+  dl = ts_b64_dec pem bs ulong e0 der
+  for i ulong 4096
+    put pem i 0
+  end
+  if le dl 0
+    ret 4
+  end
+  rc = ts_key_from_der der ulong dl
+  for i ulong 2048
+    put der i 0
+  end
+  ret rc
+end
+
+note ---- low-level socket I/O with deadline ----
+
+fn ts_wait ev int to ulong
+  fd = int get g_ts_v TS_F_FD
+  dl = get g_ts_dl 0
+  now = monons
+  if ge now dl
+    ret 1
+  end
+  w = waitio fd ev sub dl now
+  if le w 0
+    ret 1
+  end
+  ret 0
+end
+
+fn ts_send_g_wbuf n ulong to ulong
+  fd = int get g_ts_v TS_F_FD
+  sent = ulong 0
+  while lt sent n bound 65536
+    k = send fd g_ts_wbuf sent sub n sent 0
+    if gt k 0
+      sent = add sent ulong k
+    else
+      if or eq k -11 eq k -4
+        if ne ts_wait 4 0
+          ret 2
+        end
+      else
+        ret 3
+      end
+    end
+  end
+  ret 0
+end
+
+fn ts_recv_g_rbuf off ulong n ulong to ulong
+  fd = int get g_ts_v TS_F_FD
+  got = ulong 0
+  while lt got n bound 65536
+    k = recv fd g_ts_rbuf add off got sub n got 0
+    if gt k 0
+      got = add got ulong k
+    else
+      if eq k 0
+        ret 1
+      end
+      if or eq k -11 eq k -4
+        if ne ts_wait 1 0
+          ret 2
+        end
+      else
+        ret 3
+      end
+    end
+  end
+  ret 0
+end
+
+note ---- TLS 1.3 AEAD record layer ----
+
+fn ts_make_nonce iv view uchar 12 seq ulong outn edit uchar 12 to void
+  for i ulong 12
+    put outn i get iv i
+  end
+  for i ulong 8
+    sh = mul 8 sub 7 i
+    b = and shr seq sh 255
+    p = add 4 i
+    put outn p uchar xor ulong get outn p b
+  end
+end
+
+fn ts_fill_kia is_w ulong ad view uchar 5 kia edit uchar 49 to void
+  klen = get g_ts_v TS_F_KLEN
+  iv = new uchar 12 0
+  nonce = new uchar 12 0
+  seq = get g_ts_v TS_F_RSEQ
+  if eq is_w 1
+    seq = get g_ts_v TS_F_WSEQ
+    for i ulong klen bound 32
+      put kia i get g_ts_wkey i
+    end
+    for i ulong 12
+      put iv i get g_ts_wiv i
+    end
+  else
+    for i ulong klen bound 32
+      put kia i get g_ts_rkey i
+    end
+    for i ulong 12
+      put iv i get g_ts_riv i
+    end
+  end
+  ts_make_nonce iv seq nonce
+  for i ulong 12
+    put kia add klen i get nonce i
+    put iv i 0
+    put nonce i 0
+  end
+  for i ulong 5
+    put kia add add klen 12 i get ad i
+  end
+end
+
+fn ts_aead_seal body edit uchar * ptlen ulong ad view uchar 5 to ulong
+  suite = get g_ts_v TS_F_SUITE
+  kia = new uchar 49 0
+  ts_fill_kia 1 ad kia
+  prev = ts_dit_enter
+  rc = ulong 1
+  if eq suite TS_SUITE_AES128
+    rc = aead_aes128gcm_seal_core part kia 0 28 ad part body 0 add ptlen 16
+  else
+    if eq suite TS_SUITE_CHACHA
+      rc = aead_chacha_seal_core part kia 0 44 ad part body 0 add ptlen 16
+    else
+      rc = aes_gcm_seal_core 790560 kia part body 0 add ptlen 16
+    end
+  end
+  z = scrub 4096
+  ts_dit_leave prev
+  for i ulong 49
+    put kia i 0
+  end
+  if ne rc 0
+    ret 1
+  end
+  put g_ts_v TS_F_WSEQ add get g_ts_v TS_F_WSEQ 1
+  ret 0
+end
+
+fn ts_aead_open body edit uchar * ctlen ulong ad view uchar 5 to ulong
+  suite = get g_ts_v TS_F_SUITE
+  kia = new uchar 49 0
+  ts_fill_kia 0 ad kia
+  prev = ts_dit_enter
+  rc = ulong 1
+  if eq suite TS_SUITE_AES128
+    rc = aead_aes128gcm_open_core part kia 0 28 ad part body 0 ctlen
+  else
+    if eq suite TS_SUITE_CHACHA
+      rc = aead_chacha_open_core part kia 0 44 ad part body 0 ctlen
+    else
+      rc = aes_gcm_open_core 790560 kia part body 0 ctlen
+    end
+  end
+  z = scrub 4096
+  ts_dit_leave prev
+  for i ulong 49
+    put kia i 0
+  end
+  if ne rc 0
+    ret 1
+  end
+  put g_ts_v TS_F_RSEQ add get g_ts_v TS_F_RSEQ 1
+  ret 0
+end
+
+fn ts_send_rec ty uchar pt view uchar * n ulong to ulong
+  ad = new uchar 5 0
+  body = new uchar 16401 0
+  if gt n 16384
+    ret 1
+  end
+  if eq get g_ts_v TS_F_WENC 0
+    put g_ts_wbuf 0 ty
+    put g_ts_wbuf 1 3
+    put g_ts_wbuf 2 3
+    put g_ts_wbuf 3 uchar shr n 8
+    put g_ts_wbuf 4 uchar and n 255
+    for i ulong n bound 16384
+      put g_ts_wbuf add 5 i get pt i
+    end
+    ret ts_send_g_wbuf add 5 n
+  end
+  inlen = add n 1
+  outlen = add inlen 16
+  put ad 0 23
+  put ad 1 3
+  put ad 2 3
+  put ad 3 uchar shr outlen 8
+  put ad 4 uchar and outlen 255
+  for i ulong n bound 16384
+    put body i get pt i
+  end
+  put body n ty
+  if ne ts_aead_seal body inlen ad 0
+    ret 2
+  end
+  for i ulong 5
+    put g_ts_wbuf i get ad i
+  end
+  for i ulong outlen bound 16401
+    put g_ts_wbuf add 5 i get body i
+  end
+  ret ts_send_g_wbuf add 5 outlen
+end
+
+fn ts_send_alert lvl uchar desc uchar to void
+  al = new uchar 2 0
+  put al 0 lvl
+  put al 1 desc
+  x = ts_send_rec 21 al 2
+end
+
+fn ts_decrypt_rec rlen ulong to ulong
+  ad = new uchar 5 0
+  body = new uchar 16640 0
+  for i ulong 5
+    put ad i get g_ts_rbuf i
+  end
+  for i ulong rlen bound 16640
+    put body i get g_ts_rbuf add 5 i
+  end
+  if ne ts_aead_open body rlen ad 0
+    ts_send_alert 2 20
+    ret 0
+  end
+  endp = sub rlen 16
+  while gt endp 0 bound 16640
+    endp = sub endp 1
+    if ne get body endp 0
+      break
+    end
+  end
+  ity = ulong get body endp
+  if eq ity 0
+    ts_send_alert 2 10
+    ret 0
+  end
+  for i ulong endp bound 16640
+    put g_ts_pbuf i get body i
+  end
+  put g_ts_ppos 0 0
+  put g_ts_plen 0 endp
+  ret ity
+end
+
+fn ts_read_rec to ulong
+  for skip ulong 4
+    if ne ts_recv_g_rbuf 0 5 0
+      ret 0
+    end
+    oty = ulong get g_ts_rbuf 0
+    rlen = or shl ulong get g_ts_rbuf 3 8 ulong get g_ts_rbuf 4
+    if gt rlen 16640
+      ts_send_alert 2 22
+      ret 0
+    end
+    if ne ts_recv_g_rbuf 5 rlen 0
+      ret 0
+    end
+    if eq get g_ts_v TS_F_RENC 0
+      for i ulong rlen bound 16640
+        put g_ts_pbuf i get g_ts_rbuf add 5 i
+      end
+      put g_ts_ppos 0 0
+      put g_ts_plen 0 rlen
+      ret oty
+    end
+    if eq oty 20
+      if and eq get g_ts_v TS_F_CCS_SEEN 0 and eq rlen 1 eq get g_ts_rbuf 5 1
+        put g_ts_v TS_F_CCS_SEEN 1
+        continue
+      end
+      ts_send_alert 2 10
+      ret 0
+    end
+    if ne oty 23
+      ts_send_alert 2 10
+      ret 0
+    end
+    if lt rlen 17
+      ts_send_alert 2 50
+      ret 0
+    end
+    ret ts_decrypt_rec rlen
+  end
+  ret 0
+end
+
+note ---- RFC 8446 §7.1 HKDF-Expand-Label & transcript helpers ----
+
+fn ts_tr_init to void
+  tr = new ulong 40 0
+  sha2_init tr get g_ts_v TS_F_ALG
+  for i ulong 40
+    put g_ts_tr i get tr i
+  end
+end
+
+fn ts_tr_add msg view uchar * n ulong to void
+  tr = new ulong 40 0
+  for i ulong 40
+    put tr i get g_ts_tr i
+  end
+  sha2_update tr part msg 0 n
+  for i ulong 40
+    put g_ts_tr i get tr i
+  end
+end
+
+fn ts_tr_hash outh edit uchar 48 to ulong
+  tr = new ulong 40 0
+  for i ulong 40
+    put tr i get g_ts_tr i
+  end
+  ret sha2_fin tr outh
+end
+
+note lens = clen | (olen << 16); uses g_ts_v TS_F_HLEN as secret len (slen)
+fn ts_build_pi pi edit uchar 256 lab view uchar * ctx view uchar 48 lens ulong to ulong
+  p = get g_ts_v TS_F_HLEN
+  olen = shr lens 16
+  put pi p uchar shr olen 8
+  put pi add p 1 uchar and olen 255
+  p = add p 2
+  put pi p uchar add 6 len lab
+  p = add p 1
+  for i ulong 6
+    put pi add p i get ts_t_tls13 i
+  end
+  p = add p 6
+  for i ulong len lab bound 32
+    put pi add p i get lab i
+  end
+  p = add p len lab
+  clen = and lens 65535
+  put pi p uchar clen
+  p = add p 1
+  for i ulong clen bound 48
+    put pi add p i get ctx i
+  end
+  ret add p clen
+end
+
+fn ts_hkdf_run pi view uchar 256 p ulong olen ulong outb edit uchar 48 to ulong
+  alg = get g_ts_v TS_F_ALG
+  slen = get g_ts_v TS_F_HLEN
+  ret hkdf_expand alg part pi 0 p slen part outb 0 olen
+end
+
+fn ts_hkdf_label sec view uchar 48 lab view uchar * ctx view uchar 48 lens ulong outb edit uchar 48 to ulong
+  pi = new uchar 256 0
+  for i ulong get g_ts_v TS_F_HLEN bound 48
+    put pi i get sec i
+  end
+  p = ts_build_pi pi lab ctx lens
+  ret ts_hkdf_run pi p shr lens 16 outb
+end
+
+fn ts_hkdf_extract salt view uchar 48 slen ulong ikm view uchar 48 ilen ulong prk edit uchar 48 to ulong
+  alg = get g_ts_v TS_F_ALG
+  si = new uchar 96 0
+  for i ulong slen bound 48
+    put si i get salt i
+  end
+  for i ulong ilen bound 48
+    put si add slen i get ikm i
+  end
+  ret hkdf_extract alg part si 0 add slen ilen slen prk
+end
+
+fn ts_install_wkeys sec view uchar 48 to void
+  kl = get g_ts_v TS_F_KLEN
+  emp = new uchar 48 0
+  kb = new uchar 48 0
+  iv = new uchar 48 0
+  x = ts_hkdf_label sec ts_t_lab_key emp shl kl 16 kb
+  x = ts_hkdf_label sec ts_t_lab_iv emp shl ulong 12 16 iv
+  for i ulong kl bound 32
+    put g_ts_wkey i get kb i
+    put kb i 0
+  end
+  for i ulong 12
+    put g_ts_wiv i get iv i
+    put iv i 0
+  end
+  put g_ts_v TS_F_WSEQ 0
+  put g_ts_v TS_F_WENC 1
+end
+
+fn ts_install_rkeys sec view uchar 48 to void
+  kl = get g_ts_v TS_F_KLEN
+  emp = new uchar 48 0
+  kb = new uchar 48 0
+  iv = new uchar 48 0
+  x = ts_hkdf_label sec ts_t_lab_key emp shl kl 16 kb
+  x = ts_hkdf_label sec ts_t_lab_iv emp shl ulong 12 16 iv
+  for i ulong kl bound 32
+    put g_ts_rkey i get kb i
+    put kb i 0
+  end
+  for i ulong 12
+    put g_ts_riv i get iv i
+    put iv i 0
+  end
+  put g_ts_v TS_F_RSEQ 0
+  put g_ts_v TS_F_RENC 1
+end
+
+note ---- ClientHello parser ----
+
+fn ts_u16 buf view uchar * o ulong to ulong
+  ret or shl ulong get buf o 8 ulong get buf add o 1
+end
+
+fn ts_lower c uchar to uchar
+  if and ge c 65 le c 90
+    ret add c 32
+  end
+  ret c
+end
+
+fn ts_sni_eq t view uchar * to bool
+  n = get g_ts_v TS_F_SNILEN
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 256
+    if ne ts_lower get g_ts_sni i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ts_set_vhost_mode m ulong to void
+  put g_ts_v TS_F_VHOST m
+end
+
+fn ts_set_io_tmo ns long to void
+  put g_ts_iotmo 0 ns
+end
+
+fn ts_sni_allowed to bool
+  n = get g_ts_v TS_F_SNILEN
+  if eq n 0
+    ret true
+  end
+  if ts_sni_eq ts_t_sni_loc
+    ret true
+  end
+  vm = get g_ts_v TS_F_VHOST
+  if or eq vm 0 eq vm 1
+    if ts_sni_eq ts_t_sni_aienos_w
+      ret true
+    end
+  end
+  if or eq vm 0 eq vm 2
+    if ts_sni_eq ts_t_sni_aienos_a
+      ret true
+    end
+  end
+  if or eq vm 0 eq vm 3
+    if or ts_sni_eq ts_t_sni_ip ts_sni_eq ts_t_sni_wip
+      ret true
+    end
+  end
+  if or eq vm 0 eq vm 4
+    if or ts_sni_eq ts_t_sni_hop ts_sni_eq ts_t_sni_whop
+      ret true
+    end
+  end
+  ret false
+end
+
+fn ts_parse_ch_sni ch view uchar * ep ulong el ulong to ulong
+  if lt el 5
+    ret 1
+  end
+  ll = ts_u16 ch ep
+  if ne add 2 ll el
+    ret 1
+  end
+  q = add ep 2
+  qend = add ep el
+  while le add q 3 qend bound 16
+    nt = ulong get ch q
+    nl = ts_u16 ch add q 1
+    q = add q 3
+    if gt add q nl qend
+      ret 1
+    end
+    if eq nt 0
+      if or eq nl 0 gt nl 253
+        ret 1
+      end
+      for i ulong nl bound 253
+        put g_ts_sni i get ch add q i
+      end
+      put g_ts_v TS_F_SNILEN nl
+      ret 0
+    end
+    q = add q nl
+  end
+  ret 0
+end
+
+fn ts_parse_ch_alpn ch view uchar * ep ulong el ulong to void
+  if lt el 3
+    ret
+  end
+  ll = ts_u16 ch ep
+  if ne add 2 ll el
+    ret
+  end
+  q = add ep 2
+  qend = add ep el
+  while lt q qend bound 16
+    pl = ulong get ch q
+    q = add q 1
+    if gt add q pl qend
+      ret
+    end
+    if eq pl 8
+      ok = true
+      for i ulong 8
+        if ne get ch add q i get ts_t_alpn_h1 i
+          ok = false
+        end
+      end
+      if ok
+        put g_ts_v TS_F_ALPN 1
+      end
+    end
+    q = add q pl
+  end
+end
+
+fn ts_parse_ch_ks ch view uchar * ep ulong el ulong to ulong
+  if lt el 2
+    ret 0
+  end
+  ll = ts_u16 ch ep
+  if ne add 2 ll el
+    ret 0
+  end
+  q = add ep 2
+  qend = add ep el
+  while le add q 4 qend bound 32
+    grp = ts_u16 ch q
+    kl = ts_u16 ch add q 2
+    q = add q 4
+    if gt add q kl qend
+      ret 0
+    end
+    if and eq grp 29 eq kl 32
+      for i ulong 32
+        put g_ts_cxpub i get ch add q i
+      end
+      ret 1
+    end
+    q = add q kl
+  end
+  ret 0
+end
+
+fn ts_parse_ch_sv ch view uchar * ep ulong el ulong to ulong
+  if lt el 3
+    ret 0
+  end
+  ll = ulong get ch ep
+  if or ne add 1 ll el ne and ll 1 0
+    ret 0
+  end
+  q = add ep 1
+  qend = add ep el
+  while lt q qend bound 32
+    if eq ts_u16 ch q 772
+      ret 1
+    end
+    q = add q 2
+  end
+  ret 0
+end
+
+fn ts_pick_suite ch view uchar * cp ulong cslen ulong to ulong
+  has1 = ulong 0
+  has2 = ulong 0
+  has3 = ulong 0
+  p = cp
+  cend = add cp cslen
+  while lt p cend bound 256
+    cs = ts_u16 ch p
+    if eq cs TS_SUITE_AES128
+      has1 = 1
+    end
+    if eq cs TS_SUITE_AES256
+      has2 = 1
+    end
+    if eq cs TS_SUITE_CHACHA
+      has3 = 1
+    end
+    p = add p 2
+  end
+  if eq has1 1
+    put g_ts_v TS_F_SUITE TS_SUITE_AES128
+    put g_ts_v TS_F_ALG 256
+    put g_ts_v TS_F_HLEN 32
+    put g_ts_v TS_F_KLEN 16
+    ret 1
+  end
+  if eq has2 1
+    put g_ts_v TS_F_SUITE TS_SUITE_AES256
+    put g_ts_v TS_F_ALG 384
+    put g_ts_v TS_F_HLEN 48
+    put g_ts_v TS_F_KLEN 32
+    ret 1
+  end
+  if eq has3 1
+    put g_ts_v TS_F_SUITE TS_SUITE_CHACHA
+    put g_ts_v TS_F_ALG 256
+    put g_ts_v TS_F_HLEN 32
+    put g_ts_v TS_F_KLEN 32
+    ret 1
+  end
+  ret 0
+end
+
+fn ts_parse_ch_exts ch view uchar * p0 ulong ext_end ulong to ulong
+  got_sv = ulong 0
+  got_ks = ulong 0
+  p = p0
+  while le add p 4 ext_end bound 128
+    et = ts_u16 ch p
+    el = ts_u16 ch add p 2
+    p = add p 4
+    if gt add p el ext_end
+      ts_send_alert 2 50
+      ret 1
+    end
+    if eq et 43
+      got_sv = ts_parse_ch_sv ch p el
+    end
+    if eq et 51
+      got_ks = ts_parse_ch_ks ch p el
+    end
+    if eq et 0
+      if ne ts_parse_ch_sni ch p el 0
+        ts_send_alert 2 50
+        ret 1
+      end
+    end
+    if eq et 16
+      ts_parse_ch_alpn ch p el
+    end
+    p = add p el
+  end
+  if eq got_sv 0
+    ts_send_alert 2 70
+    ret 2
+  end
+  if not ts_sni_allowed
+    ts_send_alert 2 112
+    ret 3
+  end
+  if eq got_ks 0
+    ts_send_alert 2 40
+    ret 4
+  end
+  ret 0
+end
+
+fn ts_parse_ch_body ch view uchar * hsend ulong to ulong
+  sidlen = ulong get ch 38
+  if or gt sidlen 32 gt add 39 sidlen hsend
+    ts_send_alert 2 50
+    ret 5
+  end
+  for i ulong sidlen bound 32
+    put g_ts_sid i get ch add 39 i
+  end
+  put g_ts_v TS_F_SIDLEN sidlen
+  p = add 39 sidlen
+  if gt add p 2 hsend
+    ts_send_alert 2 50
+    ret 6
+  end
+  cslen = ts_u16 ch p
+  p = add p 2
+  if or lt cslen 2 or ne and cslen 1 0 gt add p cslen hsend
+    ts_send_alert 2 50
+    ret 7
+  end
+  if eq ts_pick_suite ch p cslen 0
+    ts_send_alert 2 40
+    ret 8
+  end
+  p = add p cslen
+  if ge p hsend
+    ts_send_alert 2 50
+    ret 9
+  end
+  p = add p add 1 ulong get ch p
+  if gt add p 2 hsend
+    ts_send_alert 2 70
+    ret 10
+  end
+  extlen = ts_u16 ch p
+  p = add p 2
+  if gt add p extlen hsend
+    ts_send_alert 2 50
+    ret 11
+  end
+  ret ts_parse_ch_exts ch p add p extlen
+end
+
+fn ts_read_client_hello to ulong
+  ch = new uchar 16640 0
+  if ne ts_read_rec 22
+    ts_send_alert 2 10
+    ret 1
+  end
+  rlen = get g_ts_plen 0
+  if lt rlen 44
+    ts_send_alert 2 50
+    ret 2
+  end
+  for i ulong rlen bound 16640
+    put ch i get g_ts_pbuf i
+  end
+  if ne get ch 0 1
+    ts_send_alert 2 10
+    ret 3
+  end
+  hsend = add 4 or or shl ulong get ch 1 16 shl ulong get ch 2 8 ulong get ch 3
+  if gt hsend rlen
+    ts_send_alert 2 50
+    ret 4
+  end
+  if ne ts_parse_ch_body ch hsend 0
+    ret 12
+  end
+  ts_tr_init
+  ts_tr_add ch hsend
+  ret 0
+end
+
+note ---- Server flight builders ----
+
+fn ts_ephem_x25519 rnd edit uchar 32 xpub edit uchar 32 to ulong
+  xpriv = new uchar 32 0
+  cxpub = new uchar 32 0
+  shsec = new uchar 32 0
+  base9 = new uchar 32 0
+  put base9 0 9
+  if ne random rnd 0 32 0 32
+    ret 1
+  end
+  if ne random xpriv 0 32 0 32
+    ret 1
+  end
+  prev = ts_dit_enter
+  brc = x25519_scalarmult_core xpub xpriv base9
+  if ne brc 0
+    z = scrub 4096
+    ts_dit_leave prev
+    for i ulong 32
+      put xpriv i 0
+    end
+    ret 2
+  end
+  for i ulong 32
+    put cxpub i get g_ts_cxpub i
+  end
+  rc = x25519_scalarmult_core shsec xpriv cxpub
+  z = scrub 4096
+  ts_dit_leave prev
+  for i ulong 32
+    put xpriv i 0
+  end
+  if ne rc 0
+    ret 3
+  end
+  for i ulong 32
+    put g_ts_sxpub i get xpub i
+    put g_ts_shared i get shsec i
+    put shsec i 0
+  end
+  ret 0
+end
+
+fn ts_sh_write_exts sh edit uchar 160 p ulong xpub view uchar 32 to ulong
+  put sh p 0
+  put sh add p 1 46
+  put sh add p 2 0
+  put sh add p 3 43
+  put sh add p 4 0
+  put sh add p 5 2
+  put sh add p 6 3
+  put sh add p 7 4
+  put sh add p 8 0
+  put sh add p 9 51
+  put sh add p 10 0
+  put sh add p 11 36
+  put sh add p 12 0
+  put sh add p 13 29
+  put sh add p 14 0
+  put sh add p 15 32
+  q = add p 16
+  for i ulong 32
+    put sh add q i get xpub i
+  end
+  ret add q 32
+end
+
+fn ts_send_server_hello to ulong
+  rnd = new uchar 32 0
+  xpub = new uchar 32 0
+  sh = new uchar 160 0
+  ccs = new uchar 1 1
+  if ne ts_ephem_x25519 rnd xpub 0
+    ret 1
+  end
+  put sh 0 2
+  put sh 4 3
+  put sh 5 3
+  for i ulong 32
+    put sh add 6 i get rnd i
+  end
+  sidlen = get g_ts_v TS_F_SIDLEN
+  put sh 38 uchar sidlen
+  for i ulong sidlen bound 32
+    put sh add 39 i get g_ts_sid i
+  end
+  p = add 39 sidlen
+  put sh p uchar shr get g_ts_v TS_F_SUITE 8
+  put sh add p 1 uchar and get g_ts_v TS_F_SUITE 255
+  put sh add p 2 0
+  p = ts_sh_write_exts sh add p 3 xpub
+  put sh 1 0
+  put sh 2 uchar shr sub p 4 8
+  put sh 3 uchar and sub p 4 255
+  ts_tr_add sh p
+  if ne ts_send_rec 22 sh p 0
+    ret 4
+  end
+  if gt sidlen 0
+    if ne ts_send_rec 20 ccs 1 0
+      ret 5
+    end
+  end
+  ret 0
+end
+
+fn ts_cpy48 dst edit uchar 48 src view uchar 48 to void
+  for i ulong 48
+    put dst i get src i
+  end
+end
+
+fn ts_z48 buf edit uchar 48 to void
+  for i ulong 48
+    put buf i 0
+  end
+end
+
+fn ts_derive_hs_keys to ulong
+  hl = get g_ts_v TS_F_HLEN
+  alg = get g_ts_v TS_F_ALG
+  t0 = new uchar 48 0
+  t1 = new uchar 48 0
+  t2 = new uchar 48 0
+  t3 = new uchar 48 0
+  emp = new uchar 1 0
+  lens = or hl shl hl 16
+  x = ts_hkdf_extract t0 hl t1 hl t2
+  x = sha2_digest alg part emp 0 0 t0
+  x = ts_hkdf_label t2 ts_t_lab_der t0 lens t1
+  ts_z48 t0
+  for i ulong 32
+    put t0 i get g_ts_shared i
+    put g_ts_shared i 0
+  end
+  x = ts_hkdf_extract t1 hl t0 32 t2
+  for i ulong hl bound 48
+    put g_ts_hssec i get t2 i
+  end
+  x = ts_tr_hash t0
+  x = ts_hkdf_label t2 ts_t_lab_chs t0 lens t1
+  x = ts_hkdf_label t2 ts_t_lab_shs t0 lens t3
+  for i ulong hl bound 48
+    put g_ts_chsts i get t1 i
+    put g_ts_shsts i get t3 i
+  end
+  ts_install_wkeys t3
+  ts_install_rkeys t1
+  ts_z48 t0
+  ts_z48 t1
+  ts_z48 t2
+  ts_z48 t3
+  ret 0
+end
+
+fn ts_send_ee to ulong
+  ee = new uchar 32 0
+  put ee 0 8
+  p = ulong 4
+  if eq get g_ts_v TS_F_ALPN 1
+    put ee 4 0
+    put ee 5 15
+    put ee 6 0
+    put ee 7 16
+    put ee 8 0
+    put ee 9 11
+    put ee 10 0
+    put ee 11 9
+    put ee 12 8
+    for i ulong 8
+      put ee add 13 i get ts_t_alpn_h1 i
+    end
+    p = 21
+  else
+    put ee 4 0
+    put ee 5 0
+    p = 6
+  end
+  blen = sub p 4
+  put ee 1 0
+  put ee 2 uchar shr blen 8
+  put ee 3 uchar and blen 255
+  ts_tr_add ee p
+  ret ts_send_rec 22 ee p
+end
+
+fn ts_append_cert buf edit uchar 16384 p ulong k ulong to ulong
+  co = get g_ts_coff k
+  cl = get g_ts_clen k
+  if gt add p add cl 5 16384
+    ret 0
+  end
+  put buf p uchar shr cl 16
+  put buf add p 1 uchar and shr cl 8 255
+  put buf add p 2 uchar and cl 255
+  q = add p 3
+  for i ulong cl bound 8192
+    put buf add q i get g_ts_certs add co i
+  end
+  q = add q cl
+  put buf q 0
+  put buf add q 1 0
+  ret add q 2
+end
+
+fn ts_send_cert to ulong
+  buf = new uchar 16384 0
+  put buf 0 11
+  put buf 4 0
+  p = ulong 8
+  for k ulong get g_ts_v TS_F_NCERTS bound 4
+    p = ts_append_cert buf p k
+    if eq p 0
+      ret 1
+    end
+  end
+  put buf 5 uchar shr sub p 8 16
+  put buf 6 uchar and shr sub p 8 8 255
+  put buf 7 uchar and sub p 8 255
+  put buf 1 uchar shr sub p 4 16
+  put buf 2 uchar and shr sub p 4 8 255
+  put buf 3 uchar and sub p 4 255
+  ts_tr_add buf p
+  ret ts_send_rec 22 buf p
+end
+
+fn ts_sign_cv dg edit uchar 32 der edit uchar 72 to ulong
+  d32 = new uchar 32 0
+  sig = new uchar 64 0
+  for i ulong 32
+    put d32 i get g_ts_priv i
+  end
+  prev = ts_dit_enter
+  rc = ecdsa_sign_p256_core d32 dg sig
+  z = scrub 16384
+  ts_dit_leave prev
+  for i ulong 32
+    put d32 i 0
+  end
+  if ne rc 0
+    ret 0
+  end
+  ret ecdsa_p256_der sig der
+end
+
+fn ts_build_cv_digest dg edit uchar 32 to void
+  hl = get g_ts_v TS_F_HLEN
+  th = new uchar 48 0
+  cvm = new uchar 160 0
+  x = ts_tr_hash th
+  for i ulong 64
+    put cvm i 32
+  end
+  for i ulong 33
+    put cvm add 64 i get ts_t_cv_ctx i
+  end
+  put cvm 97 0
+  for i ulong hl bound 48
+    put cvm add 98 i get th i
+  end
+  x = sha2_digest 256 part cvm 0 add 98 hl dg
+end
+
+fn ts_send_cv to ulong
+  dg = new uchar 32 0
+  der = new uchar 72 0
+  msg = new uchar 96 0
+  ts_build_cv_digest dg
+  dlen = ts_sign_cv dg der
+  if eq dlen 0
+    ret 1
+  end
+  blen = add 4 dlen
+  put msg 0 15
+  put msg 1 0
+  put msg 2 uchar shr blen 8
+  put msg 3 uchar and blen 255
+  put msg 4 4
+  put msg 5 3
+  put msg 6 uchar shr dlen 8
+  put msg 7 uchar and dlen 255
+  for i ulong dlen bound 72
+    put msg add 8 i get der i
+  end
+  tot = add 8 dlen
+  ts_tr_add msg tot
+  ret ts_send_rec 22 msg tot
+end
+
+fn ts_compute_fin sec view uchar 48 th view uchar 48 outf edit uchar 48 to void
+  hl = get g_ts_v TS_F_HLEN
+  alg = get g_ts_v TS_F_ALG
+  emp = new uchar 48 0
+  fk = new uchar 48 0
+  hc = new ulong 96 0
+  x = ts_hkdf_label sec ts_t_lab_fin emp shl hl 16 fk
+  hmac_init alg hc part fk 0 hl
+  hmac_update hc part th 0 hl
+  t = hmac_final hc outf
+  for i ulong 48
+    put fk i 0
+  end
+  for i ulong 96
+    put hc i 0
+  end
+end
+
+fn ts_send_sfin to ulong
+  hl = get g_ts_v TS_F_HLEN
+  th = new uchar 48 0
+  shs = new uchar 48 0
+  vd = new uchar 48 0
+  msg = new uchar 64 0
+  x = ts_tr_hash th
+  for i ulong hl bound 48
+    put shs i get g_ts_shsts i
+  end
+  ts_compute_fin shs th vd
+  for i ulong 48
+    put shs i 0
+  end
+  put msg 0 20
+  put msg 1 0
+  put msg 2 0
+  put msg 3 uchar hl
+  for i ulong hl bound 48
+    put msg add 4 i get vd i
+  end
+  tot = add 4 hl
+  ts_tr_add msg tot
+  ret ts_send_rec 22 msg tot
+end
+
+fn ts_derive_ap cap edit uchar 48 exp edit uchar 48 to void
+  hl = get g_ts_v TS_F_HLEN
+  alg = get g_ts_v TS_F_ALG
+  t0 = new uchar 48 0
+  t1 = new uchar 48 0
+  t2 = new uchar 48 0
+  t3 = new uchar 48 0
+  emp = new uchar 1 0
+  lens = or hl shl hl 16
+  x = sha2_digest alg part emp 0 0 t0
+  for i ulong hl bound 48
+    put t1 i get g_ts_hssec i
+    put g_ts_hssec i 0
+  end
+  x = ts_hkdf_label t1 ts_t_lab_der t0 lens t2
+  ts_z48 t0
+  x = ts_hkdf_extract t2 hl t0 hl t1
+  x = ts_tr_hash t0
+  x = ts_hkdf_label t1 ts_t_lab_cap t0 lens cap
+  x = ts_hkdf_label t1 ts_t_lab_sap t0 lens t3
+  ts_install_wkeys t3
+  for i ulong hl bound 48
+    put t2 i get g_ts_chsts i
+    put g_ts_chsts i 0
+    put g_ts_shsts i 0
+  end
+  ts_compute_fin t2 t0 exp
+  ts_z48 t0
+  ts_z48 t1
+  ts_z48 t2
+  ts_z48 t3
+end
+
+fn ts_verify_cfin to ulong
+  hl = get g_ts_v TS_F_HLEN
+  cap = new uchar 48 0
+  exp = new uchar 48 0
+  ts_derive_ap cap exp
+  ty = ts_read_rec
+  if ne ty 22
+    for i ulong 48
+      put cap i 0
+      put exp i 0
+    end
+    ts_send_alert 2 10
+    ret 1
+  end
+  plen = get g_ts_plen 0
+  if or ne plen add 4 hl or ne get g_ts_pbuf 0 20 ne ulong get g_ts_pbuf 3 hl
+    for i ulong 48
+      put cap i 0
+      put exp i 0
+    end
+    ts_send_alert 2 50
+    ret 2
+  end
+  diff = ulong 0
+  for i ulong hl bound 48
+    diff = or diff ulong xor get g_ts_pbuf add 4 i get exp i
+  end
+  for i ulong 48
+    put exp i 0
+  end
+  if ne diff 0
+    for i ulong 48
+      put cap i 0
+    end
+    ts_send_alert 2 51
+    ret 3
+  end
+  ts_install_rkeys cap
+  for i ulong 48
+    put cap i 0
+  end
+  put g_ts_ppos 0 0
+  put g_ts_plen 0 0
+  ret 0
+end
+
+fn ts_wipe_session to void
+  for i ulong 32
+    put g_ts_wkey i 0
+    put g_ts_rkey i 0
+    put g_ts_shared i 0
+  end
+  for i ulong 12
+    put g_ts_wiv i 0
+    put g_ts_riv i 0
+  end
+  for i ulong 48
+    put g_ts_hssec i 0
+    put g_ts_chsts i 0
+    put g_ts_shsts i 0
+  end
+  put g_ts_v TS_F_WENC 0
+  put g_ts_v TS_F_RENC 0
+  put g_ts_v TS_F_CLOSED 1
+end
+
+fn ts_accept_handshake fd int to ulong
+  put g_ts_v TS_F_FD ulong uint fd
+  put g_ts_v TS_F_SUITE 0
+  put g_ts_v TS_F_ALPN 0
+  put g_ts_v TS_F_SIDLEN 0
+  put g_ts_v TS_F_SNILEN 0
+  put g_ts_v TS_F_WENC 0
+  put g_ts_v TS_F_RENC 0
+  put g_ts_v TS_F_WSEQ 0
+  put g_ts_v TS_F_RSEQ 0
+  put g_ts_v TS_F_CCS_SEEN 0
+  put g_ts_v TS_F_CLOSED 0
+  put g_ts_dl 0 add monons TS_IO_TMO
+  if ne ts_read_client_hello 0
+    ts_wipe_session
+    ret 1
+  end
+  if ne ts_send_server_hello 0
+    ts_wipe_session
+    ret 2
+  end
+  if ne ts_derive_hs_keys 0
+    ts_wipe_session
+    ret 3
+  end
+  if ne ts_send_ee 0
+    ts_wipe_session
+    ret 4
+  end
+  if ne ts_send_cert 0
+    ts_wipe_session
+    ret 5
+  end
+  if ne ts_send_cv 0
+    ts_wipe_session
+    ret 6
+  end
+  if ne ts_send_sfin 0
+    ts_wipe_session
+    ret 7
+  end
+  if ne ts_verify_cfin 0
+    ts_wipe_session
+    ret 8
+  end
+  ret 0
+end
+
+fn ts_app_read outb edit uchar * cap ulong to long
+  if eq get g_ts_v TS_F_CLOSED 1
+    ret 0
+  end
+  tmo = get g_ts_iotmo 0
+  if le tmo 0
+    tmo = long 30000000000
+  end
+  put g_ts_dl 0 add monons tmo
+  pos = get g_ts_ppos 0
+  plen = get g_ts_plen 0
+  if ge pos plen
+    for tries ulong 8
+      ty = ts_read_rec
+      if eq ty 0
+        put g_ts_v TS_F_CLOSED 1
+        ret -1
+      end
+      if eq ty 21
+        put g_ts_v TS_F_CLOSED 1
+        ret 0
+      end
+      if eq ty 23
+        pos = 0
+        plen = get g_ts_plen 0
+        if gt plen 0
+          break
+        end
+      end
+    end
+  end
+  if ge pos plen
+    ret 0
+  end
+  take = sub plen pos
+  if gt take cap
+    take = cap
+  end
+  for i ulong take bound 16640
+    put outb i get g_ts_pbuf add pos i
+  end
+  put g_ts_ppos 0 add pos take
+  ret long take
+end
+
+fn ts_app_write src view uchar * to ulong
+  n = len src
+  if eq get g_ts_v TS_F_CLOSED 1
+    ret 1
+  end
+  tmo = get g_ts_iotmo 0
+  if le tmo 0
+    tmo = long 30000000000
+  end
+  put g_ts_dl 0 add monons tmo
+  off = ulong 0
+  while lt off n bound 65536
+    chunk = sub n off
+    if gt chunk 16000
+      chunk = 16000
+    end
+    if ne ts_send_rec 23 part src off chunk chunk 0
+      ret 2
+    end
+    off = add off chunk
+  end
+  ret 0
+end
+
+fn ts_close_notify to void
+  if eq get g_ts_v TS_F_CLOSED 0
+    put g_ts_dl 0 add monons 1000000000
+    ts_send_alert 1 0
+  end
+  ts_wipe_session
+end
