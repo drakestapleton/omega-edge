@@ -8,6 +8,9 @@ const MODE_HOPBOT ulong 4
 
 global g_ev_croot uchar 256
 global g_ev_croot_len ulong 2
+global g_ev_forge_port ulong 2
+global g_ev_forge_rtmo ulong 2
+global g_ev_rl_done ulong 2
 
 text ev_t_m_aienos "aienos"
 text ev_t_m_apex "apex"
@@ -15,6 +18,8 @@ text ev_t_m_ip "interplane"
 text ev_t_m_hopbot "hopbot"
 text ev_t_arg_proxy "--proxy"
 text ev_t_arg_noproxy "--no-proxy"
+text ev_t_arg_forgep "--forge-port"
+text ev_t_arg_forgert "--forge-rtmo"
 
 text ev_t_root_aienos "/var/www/aienos.com/current"
 text ev_t_file_a404 "/var/www/aienos.com/current/404.html"
@@ -208,6 +213,9 @@ fn ev_rl_gate z ulong cz ulong allen_429 ulong to bool
   if eq get g_ev_bench 0 1
     ret true
   end
+  if eq get g_ev_rl_done 0 1
+    ret true
+  end
   if eq get g_ev_has_proxy 0 0
     x = ev_send_small ev_t_503 ev_t_b503 0
     ret false
@@ -228,6 +236,7 @@ fn ev_rl_gate z ulong cz ulong allen_429 ulong to bool
   if ne cz RL_CZ_NONE
     put g_ev_rl_fd 0 int rfd
   end
+  put g_ev_rl_done 0 1
   ret true
 end
 
@@ -281,6 +290,9 @@ fn ev_route_allen_post sub0 ulong zpack ulong maxb ulong rtmo ulong to void
   if eq rc 502
     x = ev_send_small ev_t_502 ev_t_b502 0
   end
+  if eq rc 504
+    x = ev_send_small ev_t_504 ev_t_b504 0
+  end
 end
 
 fn ev_route_allen_get sub0 ulong zone ulong cz ulong rtmo ulong to void
@@ -300,6 +312,9 @@ fn ev_route_allen_get sub0 ulong zone ulong cz ulong rtmo ulong to void
   rc = ev_px_execute
   if eq rc 502
     x = ev_send_small ev_t_502 ev_t_b502 0
+  end
+  if eq rc 504
+    x = ev_send_small ev_t_504 ev_t_b504 0
   end
 end
 
@@ -470,6 +485,9 @@ fn ev_route_agora_api sub0 ulong subl ulong to void
   if eq rc 502
     x = ev_send_small ev_t_502 ev_t_b502 0
   end
+  if eq rc 504
+    x = ev_send_small ev_t_504 ev_t_b504 0
+  end
 end
 
 note ---- Route: www.aienos.com (MODE_AIENOS) ----
@@ -498,7 +516,7 @@ fn ev_route_aienos_now u0 ulong q1 ulong to void
   put g_ev_px PX_HMODE 3
   put g_ev_px PX_CTMO 3
   rc = ev_px_execute
-  if eq rc 502
+  if or eq rc 502 eq rc 504
     if ne ev_serve_exact_file ev_t_file_now_off ev_t_503 SP_AIENOS_PLAIN 3 0
       x = ev_send_small ev_t_503 ev_t_b503 0
     end
@@ -725,8 +743,12 @@ fn ev_git_proxy_exec r0 ulong rn_len ulong op0 ulong u1 ulong maxb ulong to void
   put g_ev_px PX_FBASE 0
   put g_ev_px PX_HMODE 4
   put g_ev_px PX_CTMO 5
-  if eq ev_px_execute 502
+  rc = ev_px_execute
+  if eq rc 502
     x = ev_send_small ev_t_502 ev_t_b502 0
+  end
+  if eq rc 504
+    x = ev_send_small ev_t_504 ev_t_b504 0
   end
 end
 
@@ -868,6 +890,9 @@ fn ev_route_interplane_proxy port ulong hpol ulong maxb ulong rtmo ulong buf_mod
   if eq rc 502
     x = ev_send_small ev_t_502 ev_t_b502 0
   end
+  if eq rc 504
+    x = ev_send_small ev_t_504 ev_t_b504 0
+  end
 end
 
 fn ev_route_interplane to void
@@ -921,7 +946,15 @@ fn ev_route_interplane to void
       maxb = 3145728
     end
   end
-  ev_route_interplane_proxy 18480 HP_FORGED maxb 60 1
+  fp = get g_ev_forge_port 0
+  if eq fp 0
+    fp = 18480
+  end
+  frt = get g_ev_forge_rtmo 0
+  if eq frt 0
+    frt = 60
+  end
+  ev_route_interplane_proxy fp HP_FORGED maxb frt 1
 end
 
 note ---- Route: hopbot.org (MODE_HOPBOT) ----

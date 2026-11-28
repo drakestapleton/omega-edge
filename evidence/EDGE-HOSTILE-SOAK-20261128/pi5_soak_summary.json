@@ -1,0 +1,32 @@
+{
+  "samples": 316,
+  "duration_s": 315.0,
+  "baseline_pids": [
+    1832131,
+    1832133,
+    1832134,
+    1832137,
+    1832139,
+    1832140,
+    1832165,
+    1832167,
+    1832168
+  ],
+  "baseline_expected": 9,
+  "min_baseline_alive": 9,
+  "crashes": 0,
+  "max_zombies": 4,
+  "base_rss_start_kb": 5800,
+  "base_rss_max_kb": 5888,
+  "base_rss_end_kb": 5888,
+  "base_hwm_max_kb": 5888,
+  "base_data_start_kb": 323976,
+  "base_data_max_kb": 323976,
+  "base_data_end_kb": 323976,
+  "vm_data_delta_kb": 0,
+  "base_fds_start": 33,
+  "base_fds_max": 72,
+  "base_fds_end": 33,
+  "fd_delta_end": 0,
+  "max_cpu_temp_c": 69.4
+}

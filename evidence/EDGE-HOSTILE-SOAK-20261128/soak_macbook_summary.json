@@ -1,0 +1,46 @@
+{
+  "arm": "macbook-192.168.1.193",
+  "host": "192.168.1.192",
+  "duration_s": 300,
+  "legit_static_ok": 372,
+  "legit_static_fail": 0,
+  "legit_proxy_ok": 372,
+  "legit_proxy_502_503": 0,
+  "legit_proxy_other_fail": 0,
+  "malformed_tls_rejected": 1116,
+  "malformed_tls_unexpected": 0,
+  "malformed_sni_rejected": 1116,
+  "malformed_sni_unexpected": 0,
+  "smuggling_400_403": 372,
+  "smuggling_unexpected": 0,
+  "slowloris_evicted": 23,
+  "slowloris_fail": 0,
+  "saturation_bursts": 18,
+  "chaos_cycles": [
+    {
+      "t_s": 66.3,
+      "target_s": 60,
+      "killed": true,
+      "restarted": true,
+      "recovered_200": true,
+      "recover_dt_s": 0.065
+    },
+    {
+      "t_s": 155.6,
+      "target_s": 150,
+      "killed": true,
+      "restarted": true,
+      "recovered_200": true,
+      "recover_dt_s": 0.113
+    },
+    {
+      "t_s": 240.1,
+      "target_s": 240,
+      "killed": true,
+      "restarted": true,
+      "recovered_200": true,
+      "recover_dt_s": 0.074
+    }
+  ],
+  "elapsed_s": 300.13
+}

@@ -1,0 +1,101 @@
+OMEGA-EDGE HARDENING & HOSTILE MULTI-HOST SOAK RECEIPT
+======================================================
+Receipt ID : EDGE-HOSTILE-SOAK-20261128
+Date (UTC) : 2026-11-28T13:44:56Z .. 2026-11-28T14:09:06Z
+Compiler   : Pure seeded-OM-2 static AArch64 omc
+             SHA-256 28fca13d44054e26f78c33d1753fd5c005d08e9144d95985c90bd75b60885072
+             Zero C, zero gcc, zero libc, zero OpenSSL, zero dynamic libraries.
+
+1. BUILT PURE-OM-2 ARTIFACTS (Pi 5 hub, Linux 7.0.0-1023-raspi aarch64)
+-----------------------------------------------------------------------
+- Final post-Challenger build (verified by verify_security.sh 28/28, Lane 1 70/70, Lane 2 13/13, RL FD check 4->4):
+  - bin/omega-edge-v3-opt : 442,244 B | sha256 0b713cb852450126bf4bd6f30fa68b49518ee3cc5b812c382495f23deb22450d
+  - bin/omega-sni         :  29,516 B | sha256 e10bbd4eb77f8e8eb80cf9ac56db6e095fabcd41f7366a789ad044b3a9015971
+  - Regression Gate       : scripts/verify_security.sh -> 28/28 PASS (ECDSA_TEST skipped on Cortex-A76 without FEAT_DIT)
+- Note on 300s soak build lineage:
+  - The 300s multi-host soak (lane1_soak_300s.csv, pi5_soak_summary.json, soak_macbook_summary.json, soak_spark_summary.json) ran against pre-Challenger-fix bin/omega-edge-v3-opt (441,140 B, sha256 b2e2749e429476c78d0cf7e47387948953770482c17dd4c0bcbf6342b5624144) + bin/omega-sni (e10bbd4e...).
+  - After the first Independent Challenger audit uncovered 4 bugs + 2 minor items, all 6 were fixed in om/*.om, rebuilt to 0b713cb8... (env_pi5.txt), and re-verified on Pi 5 over real LAN sockets (28/28 security gate, 70/70 Lane 1, 13/13 Lane 2, non-bench RL 10x FD-leak check before=4 after=4).
+
+2. MULTI-HOST LIVE LAN TOPOLOGY (ISOLATED STAGING, PROD UNTOUCHED)
+------------------------------------------------------------------
+- Server Under Test (Pi 5 hub): 192.168.1.192
+  - omega-sni         : 0.0.0.0:18643 (--sandbox --bind-any --workers 2 --max-sess 64 -> 128 slots)
+  - omega-edge-v3-opt : 127.0.0.1:18448 (--proxy --bench --workers 2 --forge-port 18680 --forge-rtmo 4)
+  - omega-edge-v3-opt : 0.0.0.0:18648 (--no-proxy --bind-any --workers 2 --max-conns 64 --forge-port 18680 --forge-rtmo 4)
+  - mock-upstream     : 127.0.0.1:18680 (ctrl 127.0.0.1:18681)
+- Hostile Client Host 1 (MacBook) : 192.168.1.193
+- Hostile Client Host 2 (Spark)   : 192.168.1.108
+- Live production omega-edge.target remained active and untouched throughout (https://interplane.io/ HTTP 200).
+
+3. LANE 1 — ADVERSARIAL PROTOCOL, SMUGGLING & SATURATION SUITE
+--------------------------------------------------------------
+Source: evidence/EDGE-HOSTILE-SOAK-20261128/lane1_grammar.json -> 70/70 PASS
+- TLS 1.3 Grammar & Negative Controls (om/tls_server_v3_opt.om, om/edge_v3_worker_opt.om):
+  - Out-of-order records: ClientFinished first (alert 10), ServerHello from client (alert 10), AppData before handshake (alert 10), encrypted post-handshake Handshake record ity=22 in HTTP_RD (alert 10), inner content type ity=0 (alert 10).
+  - Trap-4 bounds & malformed extensions: 150 empty exts (alert 50), 20 SNI entries (alert 50), 20 ALPN entries (ServerHello 868 B), 40 key_share entries (ServerHello 853 B), 300 cipher suites (ServerHello 854 B), duplicate supported_versions/key_share/SNI (alert 47), truncated ext length (alert 50), trailing ClientHello garbage (alert 50), zero/non-zero compression methods (alert 50/47).
+  - Downgrade probes: TLS 1.2-only ClientHello (alert 40), TLS 1.0 (alert 40), SSL 3.0 (alert 40), invalid legacy_version 0x0200 (alert 70), invalid record version 0x0400 (alert 70), stdlib TLS 1.2 direct & chained refused.
+  - Truncated/oversized records & bad AEAD tags: 3-byte truncated header EOF, 200-byte declared / 40-byte sent EOF & 5s stalled eviction, zero-length handshake record (alert 10), 16,645-byte oversized record (rst), bad AEAD tag on ClientFinished (direct & chained), 1-bit flipped Poly1305 tag on post-handshake AppData (encrypted fatal alert [2, 20]).
+- L4 SNI Router (om/omega_sni_opt.om):
+  - Oversized SNI (254 B, 500 B, 2000 B), embedded/leading NUL-byte SNI, leading/trailing/double dots, unknown SNI, plaintext HTTP, 300 extensions & 20 SNI list Trap-4 guards -> clean EOF.
+  - Slowloris preread trickle -> evicted at 3.03s (hard 3s PREREAD_TMO_NS).
+- HTTP/1.1 Smuggling & Slowloris (om/edge_v3_http_opt.om, om/edge_v3_worker_opt.om):
+  - CL+TE, TE+CL, TE+TE, GET+TE, "Transfer-Encoding : chunked", dup CL, signed CL (+5), NUL in header, CTL (\x0b) in header value, bare LF, missing Host, dup Host, 260 headers, 4200-byte line, 16500-byte headers -> HTTP 400; /../etc/passwd -> HTTP 403.
+  - Partial HTTP header slowloris over TLS 1.3 -> evicted at 5.24s (hard 5s WK_HDR_TMO_NS).
+  - Partial TLS 1.3 record slowloris in WK_ST_HTTP_RD -> evicted at 5.25s (hard 5s WK_HDR_TMO_NS).
+- Slot Exhaustion & Clean Reuse:
+  - Direct edge (--workers 2 --max-conns 64): held 128 across 2 workers -> shed_503=12, drop_shed=45, ok_200=0; post-drain reuse_ok=10/10.
+  - SNI router (--workers 2 --max-sess 64): held 160 + 16 overflow -> sni_dropped=16; post-drain chained HTTP 200 SHA-256 parity PASS.
+
+4. 300-SECOND MULTI-HOST HOSTILE SOAK & TELEMETRY
+-------------------------------------------------
+Sources: lane1_soak_300s.csv, pi5_soak_summary.json, soak_macbook_summary.json, soak_spark_summary.json
+- Pi 5 Telemetry (316 samples over 315.0s = 300s soak + 15s cooldown, 9 steady PIDs: 3 masters + 6 workers):
+  - Crashes            : 0 (min_baseline_alive = 9 / 9)
+  - Heap growth        : 0 KiB (VmData constant at 323,976 KiB start/max/end; vm_data_delta_kb = 0)
+  - Steady RSS / HWM   : 5,800 KiB start -> 5,888 KiB max/end across all 9 processes
+  - Open FDs           : 33 start -> 72 peak -> 33 end (fd_delta_end = 0; 100% slot/FD reuse)
+  - Transient zombies  : max 4 during forked proxy bursts (reaped every 250ms), 0 at cooldown end
+  - Peak CPU temp      : 69.4 C
+- MacBook Arm (192.168.1.193, uninterrupted 300.13s, exit 0):
+  - 372/372 legit static HTTP 200 (SHA-256 verified), 372/372 legit proxy HTTP 200
+  - 1,116/1,116 malformed TLS rejected, 1,116/1,116 malformed SNI rejected, 372/372 smuggling HTTP 400/403
+  - 23/23 slowloris evicted, 18 saturation bursts
+  - 3/3 mid-soak upstream SIGKILL+restart cycles (t=66.3s, 155.6s, 240.1s): killed=True, recovered_200=True in 0.065s, 0.113s, 0.074s
+- Spark Arm (192.168.1.108, resumed 150.14s arm after initial 130s run exposed uncaught TimeoutError in harness):
+  - 197/197 legit static HTTP 200, 191 legit proxy HTTP 200 + 6 expected 502/503 during MacBook SIGKILL windows (0 other fails)
+  - 590 malformed TLS rejected (1 connect timeout during MacBook saturation burst), 590 malformed SNI rejected (1 connect timeout during burst)
+  - 197/197 smuggling HTTP 400/403, 12/12 slowloris evicted, 9 saturation bursts
+- Final Post-Soak Parity (after 315s): direct_static=200 (29 B), chained_static=200 (29 B), chained_proxy=200 (85 B).
+
+5. LANE 2 — UPSTREAM REVERSE-PROXY RESILIENCE (INTERPLANE FORGE FIX)
+--------------------------------------------------------------------
+Root-cause audit of "upstream connect error or disconnect/reset before headers":
+  1. Async connect error handling (om/edge_v3_http_opt.om): ev_px_connect previously used waitio(fd, 4, ctmo) without checking POLLERR|POLLHUP|POLLNVAL on pollfds or looping on EALREADY (-114). Fixed via pollfds-based ev_px_connect_wait + ev_px_probe_tcp.
+  2. Zero retry on transient upstream reset/connect failure (om/edge_v3_http_opt.om): added bounded 3-attempt clean reconnect/retry in ev_px_execute with 50ms/150ms backoff — idempotent bodyless GET/HEAD retry on connect/send/reset-before-headers, while POST retries ONLY on pre-send connect failure (never duplicating transmitted POST bodies).
+  3. Silent truncation on mid-response upstream death (om/edge_v3_http_opt.om): ev_px_buffered_run now parses upstream Content-Length (ev_rsp_parse_cl) and rejects truncated responses (tot - uhend < up_cl) with HTTP 502 instead of serving partial bodies.
+  4. Coalesced TLS record loss across wk_handoff_proxy (om/tls_server_v3_opt.om, om/edge_v3_worker_opt.om): buffered preread bytes in g_c_rx[bid] were discarded when forking the proxy child; now staged into g_ts_prebuf and drained by ts_drain_preread before recv().
+  5. Unbounded fork storms & wedged retries against dead upstreams (om/edge_v3_worker_opt.om): added WK_MAX_PROXY_ACT=32 cap, child exit-code tracking (52/54), 2-failure circuit breaker, and 250ms active TCP health probe (uh_sweep_probes) returning fast HTTP 503 while dead and automatically recovering to HTTP 200 within <=250ms of upstream restart.
+  6. Challenger follow-up fixes (verified in 0b713cb8...):
+     - Clamped/rejected oversized single (>2048 B) and combined (>8192 B) forwarded headers in ev_up_req_slice/ev_up_fwd_hdr/ev_px_build_req/ev_px_execute (HTTP 400, zero Trap-4).
+     - Guarded ev_px_send_body loop (it >= 65000 -> return 1) and ev_px_build_rsp_hdr (>8192 B -> return 0).
+     - Armed g_c_phase_t0 in wk_handle_read for WK_ST_HTTP_RD (closes partial TLS record & empty AppData slowloris bypass).
+     - Transferred g_ev_rl_fd ownership cleanly to forked child and closed parent copy in wk_close_parent_rl (verified 0 FD leaks in non-bench RL mode: before=4 after=4 across 10 proxied requests).
+     - Enforced >16384 inner plaintext record_overflow check in ts_decrypt_rec.
+  7. Production note: Pi 5 live deployment source ~/work/pi-standalone/om/omega_edge_v3_pi.om was NOT overwritten in this staging run; parity fixes live in om/*.om in this repo ready for staged Pi rollout.
+
+Source: evidence/EDGE-HOSTILE-SOAK-20261128/lane2_upstream_resilience.json -> 13/13 PASS
+- baseline_healthy        : HTTP 200
+- flaky_once_retry_200    : HTTP 200 on single client request (upstream_attempts=2)
+- rst_before_hdr_502      : HTTP 502
+- eof_before_hdr_502      : HTTP 502
+- truncate_body_502       : HTTP 502 (0 corrupt bytes leaked)
+- post_fault_auto_recover : HTTP 200 in 0.064s
+- stall_hdr_504           : HTTP 504
+- fwd_hdr_trap4_guard     : big1=400 big2=400 after=200
+- chaos_sigkill_mock      : KILLED:1880097 -> fast 502/503 shed -> STARTED:1884675 -> auto-recovered to HTTP 200 in 0.065s -> 16/16 concurrent HTTP 200.
+
+6. CHALLENGER VERIFICATION
+--------------------------
+Round 1 (c930c3ac): FAIL (4 open bugs + 2 minor items) -> all 6 fixed, rebuilt (0b713cb8...), and re-verified on Pi 5.
+Round 2 (4fc48364): VERDICT: PASS (0 open bugs) — see challenger_report.txt.
+

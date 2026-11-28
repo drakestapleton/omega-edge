@@ -1,0 +1,21 @@
+{
+  "arm": "spark-192.168.1.108",
+  "host": "192.168.1.192",
+  "duration_s": 150,
+  "legit_static_ok": 197,
+  "legit_static_fail": 0,
+  "legit_proxy_ok": 191,
+  "legit_proxy_502_503": 6,
+  "legit_proxy_other_fail": 0,
+  "malformed_tls_rejected": 590,
+  "malformed_tls_unexpected": 1,
+  "malformed_sni_rejected": 590,
+  "malformed_sni_unexpected": 1,
+  "smuggling_400_403": 197,
+  "smuggling_unexpected": 0,
+  "slowloris_evicted": 12,
+  "slowloris_fail": 0,
+  "saturation_bursts": 9,
+  "chaos_cycles": [],
+  "elapsed_s": 150.14
+}

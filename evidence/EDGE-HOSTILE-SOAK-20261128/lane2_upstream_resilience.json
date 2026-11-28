@@ -1,0 +1,72 @@
+{
+  "passed": 13,
+  "total": 13,
+  "all_pass": true,
+  "results": [
+    {
+      "name": "baseline_healthy",
+      "ok": true,
+      "detail": "status=200 body=b'{\"path\": \"/drakestapleton/probe\", \"seq\": 1, \"service\": \"mock-forge-upstream\"}'"
+    },
+    {
+      "name": "flaky_once_retry_200",
+      "ok": true,
+      "detail": "status=200 upstream_attempts=2"
+    },
+    {
+      "name": "rst_before_hdr_502",
+      "ok": true,
+      "detail": "status=502"
+    },
+    {
+      "name": "eof_before_hdr_502",
+      "ok": true,
+      "detail": "status=502"
+    },
+    {
+      "name": "truncate_body_502",
+      "ok": true,
+      "detail": "status=502 bytes=16"
+    },
+    {
+      "name": "post_fault_auto_recover",
+      "ok": true,
+      "detail": "recovered=True dt=0.064s status=200"
+    },
+    {
+      "name": "stall_hdr_504",
+      "ok": true,
+      "detail": "status=504"
+    },
+    {
+      "name": "fwd_hdr_trap4_guard",
+      "ok": true,
+      "detail": "big1=400 big2=400 after=200"
+    },
+    {
+      "name": "chaos_sigkill_mock",
+      "ok": true,
+      "detail": "KILLED:1880097"
+    },
+    {
+      "name": "chaos_dead_upstream_shed",
+      "ok": true,
+      "detail": "codes=[(502, 0.269), (502, 0.268), (502, 0.269), (502, 0.266), (503, 0.065), (503, 0.063)]"
+    },
+    {
+      "name": "chaos_restart_mock",
+      "ok": true,
+      "detail": "STARTED:1884675"
+    },
+    {
+      "name": "chaos_auto_recover_200",
+      "ok": true,
+      "detail": "recovered=True dt=0.065s status=200"
+    },
+    {
+      "name": "post_chaos_16x_concurrent",
+      "ok": true,
+      "detail": "ok=16/16"
+    }
+  ]
+}

@@ -97,6 +97,7 @@ global g_ev_want_proxy ulong 2
 global g_ev_use_cache ulong 2
 global g_ev_bench ulong 2
 global g_ev_now_ns long 2
+global g_ev_px_last_err ulong 2
 
 global g_ev_resp_kind ulong 2
 global g_ev_resp_hlen ulong 2
@@ -136,6 +137,7 @@ text ev_t_415 "HTTP/1.1 415 Unsupported Media Type"
 text ev_t_429 "HTTP/1.1 429 Too Many Requests"
 text ev_t_502 "HTTP/1.1 502 Bad Gateway"
 text ev_t_503 "HTTP/1.1 503 Service Unavailable"
+text ev_t_504 "HTTP/1.1 504 Gateway Timeout"
 
 text ev_t_srv "Server: omega-edge-v3"
 text ev_t_hsts_sub "Strict-Transport-Security: max-age=31536000; includeSubDomains"
@@ -182,6 +184,7 @@ text ev_t_ct_bin "Content-Type: application/octet-stream"
 text ev_t_cl "Content-Length: "
 text ev_t_conn_cl "Connection: close"
 text ev_t_loc "Location: "
+text ev_t_retry2 "Retry-After: 2"
 text ev_t_retry20 "Retry-After: 20"
 text ev_t_allow_gh "Allow: GET, HEAD"
 text ev_t_allow_ghp "Allow: GET, HEAD, POST"
@@ -199,6 +202,7 @@ text ev_t_b429 "429 Too Many Requests\n"
 text ev_t_b429_json "{\"error\":\"rate\",\"message\":\"You are sending requests quickly. Try again shortly.\",\"retry_after\":20}"
 text ev_t_b502 "502 Bad Gateway\n"
 text ev_t_b503 "503 Service Unavailable\n"
+text ev_t_b504 "504 Gateway Timeout\n"
 text ev_t_bredir "Redirecting\n"
 
 text ev_t_proxy_pre "PROXY TCP4 "
@@ -356,6 +360,9 @@ fn ev_rsp_contains_ci o ulong n ulong pat view uchar * to bool
     ret false
   end
   lim = add sub n pl 1
+  if gt lim 2040
+    lim = 2040
+  end
   i = ulong 0
   while lt i lim bound 2048
     ok = true
@@ -829,6 +836,7 @@ end
 
 fn ev_send_small st view uchar * body view uchar * allow_mode ulong to ulong
   fc = ulong 0
+  is_503 = ulong 0
   if eq get st 9 52
     if and eq get st 10 48 eq get st 11 48
       fc = 1
@@ -837,8 +845,17 @@ fn ev_send_small st view uchar * body view uchar * allow_mode ulong to ulong
       fc = 1
     end
   end
+  if eq get st 9 53
+    fc = 1
+    if and eq get st 10 48 eq get st 11 51
+      is_503 = 1
+    end
+  end
   keep = ev_should_keep fc
   p = ev_hb_ln 0 st
+  if eq is_503 1
+    p = ev_hb_ln p ev_t_retry2
+  end
   if eq allow_mode 1
     p = ev_hb_ln p ev_t_allow_gh
   else
@@ -1111,6 +1128,18 @@ fn ev_store_host v0 ulong vlen ulong to ulong
   ret 0
 end
 
+fn ev_valid_hdr_val v0 ulong v1 ulong to bool
+  vi = v0
+  while lt vi v1 bound 4096
+    c = get g_ev_req vi
+    if or and lt c 32 ne c 9 ge c 127
+      ret false
+    end
+    vi = add vi 1
+  end
+  ret true
+end
+
 fn ev_parse_one_hdr l0 ulong l1 ulong to ulong
   if eq l0 l1
     ret 0
@@ -1162,6 +1191,9 @@ fn ev_parse_one_hdr l0 ulong l1 ulong to ulong
     end
   end
   vlen = sub v1 v0
+  if not ev_valid_hdr_val v0 v1
+    ret 400
+  end
   if ev_req_ieq l0 nlen ev_t_h_te
     ret 400
   end
@@ -2031,24 +2063,66 @@ end
 
 note ---- Reverse Proxy Engine (Unbuffered SSE + memfd Buffered Forged) ----
 
-fn ev_px_connect to long
+fn ev_px_fill_sa ip_pack ulong port ulong to void
+  for i ulong 16
+    put g_ev_sa i 0
+  end
+  put g_ev_sa 0 2
+  put g_ev_sa 2 uchar shr port 8
+  put g_ev_sa 3 uchar and port 255
+  put g_ev_sa 4 uchar and shr ip_pack 24 255
+  put g_ev_sa 5 uchar and shr ip_pack 16 255
+  put g_ev_sa 6 uchar and shr ip_pack 8 255
+  put g_ev_sa 7 uchar and ip_pack 255
+end
+
+fn ev_px_connect_wait fd int ctmo_ns long to long
+  dl = add monons ctmo_ns
+  while true bound 32
+    now = monons
+    if ge now dl
+      x = fclose fd
+      ret -1
+    end
+    ev_pfd_set 0 fd 4
+    nr = pollfds g_ev_pfd 0 8 sub dl now
+    if lt nr 0
+      if eq nr -4
+        continue
+      end
+      x = fclose fd
+      ret -1
+    end
+    if eq nr 0
+      x = fclose fd
+      ret -1
+    end
+    rev = ev_pfd_rev 0
+    if ne and rev 56 0
+      x = fclose fd
+      ret -1
+    end
+    r2 = connect fd g_ev_sa 0 16
+    if or eq r2 0 eq r2 -106
+      ret long fd
+    end
+    if and ne r2 -115 ne r2 -114
+      x = fclose fd
+      ret -1
+    end
+  end
+  x = fclose fd
+  ret -1
+end
+
+fn ev_px_connect_to ip_pack ulong port ulong ctmo_ns long to long
   fd = socknew 2 526337 0
   if lt fd 0
     ret -1
   end
   put g_ev_one 0 1
   x = sockopt int fd 6 1 g_ev_one 0 4
-  for i ulong 16
-    put g_ev_sa i 0
-  end
-  port = get g_ev_px PX_PORT
-  put g_ev_sa 0 2
-  put g_ev_sa 2 uchar shr port 8
-  put g_ev_sa 3 uchar and port 255
-  put g_ev_sa 4 uchar get g_ev_px PX_IP0
-  put g_ev_sa 5 uchar get g_ev_px PX_IP1
-  put g_ev_sa 6 uchar get g_ev_px PX_IP2
-  put g_ev_sa 7 uchar get g_ev_px PX_IP3
+  ev_px_fill_sa ip_pack port
   r = connect int fd g_ev_sa 0 16
   if eq r 0
     ret fd
@@ -2057,29 +2131,39 @@ fn ev_px_connect to long
     x = fclose int fd
     ret -1
   end
+  ret ev_px_connect_wait int fd ctmo_ns
+end
+
+fn ev_px_probe_tcp ip_pack ulong port ulong tmo_ns long to bool
+  fd = ev_px_connect_to ip_pack port tmo_ns
+  if lt fd 0
+    ret false
+  end
+  x = fclose int fd
+  ret true
+end
+
+fn ev_px_connect to long
+  ip_pack = or or shl get g_ev_px PX_IP0 24 shl get g_ev_px PX_IP1 16 or shl get g_ev_px PX_IP2 8 get g_ev_px PX_IP3
+  port = get g_ev_px PX_PORT
   ctmo = mul long get g_ev_px PX_CTMO 1000000000
   if le ctmo 0
     ctmo = 3000000000
   end
-  w = waitio int fd 4 ctmo
-  if le w 0
-    x = fclose int fd
-    ret -1
-  end
-  r2 = connect int fd g_ev_sa 0 16
-  if or eq r2 0 eq r2 -106
-    ret fd
-  end
-  x = fclose int fd
-  ret -1
+  ret ev_px_connect_to ip_pack port ctmo
 end
 
 fn ev_up_put p ulong t view uchar * to ulong
+  if ge p 8192
+    ret 8192
+  end
   n = len t
+  avail = sub 8192 p
+  if gt n avail
+    n = avail
+  end
   for i ulong n bound 256
-    if lt add p i 8192
-      put g_ev_up_req add p i get t i
-    end
+    put g_ev_up_req add p i get t i
   end
   ret add p n
 end
@@ -2090,7 +2174,7 @@ fn ev_up_crlf p ulong to ulong
     put g_ev_up_req add p 1 10
     ret add p 2
   end
-  ret p
+  ret 8192
 end
 
 fn ev_up_ln p ulong t view uchar * to ulong
@@ -2098,17 +2182,32 @@ fn ev_up_ln p ulong t view uchar * to ulong
 end
 
 fn ev_up_req_slice p ulong o ulong n ulong to ulong
-  for i ulong n bound 2048
-    if lt add p i 8192
-      put g_ev_up_req add p i get g_ev_req add o i
-    end
+  if ge p 8192
+    ret 8192
   end
-  ret add p n
+  take = n
+  avail = sub 8192 p
+  if gt take avail
+    take = avail
+  end
+  if gt take 2048
+    take = 2048
+  end
+  for i ulong take bound 2048
+    put g_ev_up_req add p i get g_ev_req add o i
+  end
+  ret add p take
 end
 
 fn ev_up_fwd_hdr p ulong pre view uchar * o ulong n ulong to ulong
   if eq n 0
     ret p
+  end
+  if gt n 2048
+    ret 8192
+  end
+  if ge add p add len pre add n 2 8190
+    ret 8192
   end
   q = ev_up_put p pre
   q = ev_up_req_slice q o n
@@ -2246,6 +2345,9 @@ fn ev_px_build_req to ulong
     p = ev_up_u64 p get g_ev_rmeta RM_CL
     p = ev_up_crlf p
   end
+  if ge add p 2 8192
+    ret 0
+  end
   ret ev_up_crlf p
 end
 
@@ -2274,7 +2376,12 @@ fn ev_px_send_body ufd int dl long to ulong
     remb = sub remb have
   end
   chunk = new uchar 16000 0
+  it = ulong 0
   while gt remb 0 bound 65536
+    if ge it 65000
+      ret 1
+    end
+    it = add it 1
     want = remb
     if gt want 16000
       want = 16000
@@ -2397,6 +2504,9 @@ end
 fn ev_px_one_rsp_hdr p ulong pos ulong leol ulong hpol ulong csp_out edit ulong 2 to ulong
   col = pos
   while lt col leol bound 128
+    if ge sub col pos 120
+      ret p
+    end
     if eq get g_ev_up_rsp col 58
       break
     end
@@ -2426,6 +2536,9 @@ end
 fn ev_px_build_rsp_hdr uhend ulong hpol ulong to ulong
   eol = ulong 0
   while lt eol uhend bound 512
+    if ge eol 500
+      ret 0
+    end
     if eq get g_ev_up_rsp eol 13
       break
     end
@@ -2440,9 +2553,17 @@ fn ev_px_build_rsp_hdr uhend ulong hpol ulong to ulong
   cspf = new ulong 2 0
   pos = add eol 2
   hlim = sub uhend 2
+  rhcnt = ulong 0
   while lt pos hlim bound 256
+    if ge rhcnt 250
+      ret 0
+    end
+    rhcnt = add rhcnt 1
     leol = pos
     while lt leol hlim bound 4096
+      if ge sub leol pos 4090
+        ret 0
+      end
       if eq get g_ev_up_rsp leol 13
         break
       end
@@ -2453,7 +2574,102 @@ fn ev_px_build_rsp_hdr uhend ulong hpol ulong to ulong
   end
   p = ev_px_inject_hdrs p hpol get cspf 0
   p = ev_hb_ln p ev_t_conn_cl
+  if ge add p 2 8192
+    ret 0
+  end
   ret ev_hb_crlf p
+end
+
+fn ev_rsp_parse_cl_val v0 ulong v1 ulong to long
+  p = v0
+  while lt p v1 bound 64
+    if ge sub p v0 60
+      ret -2
+    end
+    c = get g_ev_up_rsp p
+    if or eq c 32 eq c 9
+      p = add p 1
+    else
+      break
+    end
+  end
+  q = v1
+  while gt q p bound 64
+    if ge sub v1 q 60
+      ret -2
+    end
+    c = get g_ev_up_rsp sub q 1
+    if or eq c 32 eq c 9
+      q = sub q 1
+    else
+      break
+    end
+  end
+  ln = sub q p
+  if or eq ln 0 gt ln 12
+    ret -2
+  end
+  v = ulong 0
+  for i ulong ln bound 12
+    c = get g_ev_up_rsp add p i
+    if or lt c 48 gt c 57
+      ret -2
+    end
+    v = add mul v 10 ulong sub c 48
+    if gt v 67108864
+      ret -2
+    end
+  end
+  ret long v
+end
+
+fn ev_rsp_parse_cl uhend ulong to long
+  eol = ulong 0
+  while lt eol uhend bound 512
+    if ge eol 500
+      ret -2
+    end
+    if eq get g_ev_up_rsp eol 13
+      break
+    end
+    eol = add eol 1
+  end
+  pos = add eol 2
+  hlim = sub uhend 2
+  rhcnt = ulong 0
+  while lt pos hlim bound 256
+    if ge rhcnt 250
+      ret -2
+    end
+    rhcnt = add rhcnt 1
+    leol = pos
+    while lt leol hlim bound 4096
+      if ge sub leol pos 4090
+        ret -2
+      end
+      if eq get g_ev_up_rsp leol 13
+        break
+      end
+      leol = add leol 1
+    end
+    col = pos
+    while lt col leol bound 128
+      if ge sub col pos 120
+        break
+      end
+      if eq get g_ev_up_rsp col 58
+        break
+      end
+      col = add col 1
+    end
+    if and gt col pos lt col leol
+      if ev_rsp_ieq pos sub col pos ev_t_h_cl
+        ret ev_rsp_parse_cl_val add col 1 leol
+      end
+    end
+    pos = add leol 2
+  end
+  ret -1
 end
 
 fn ev_pfd_set idx ulong fd int ev ulong to void
@@ -2530,7 +2746,12 @@ fn ev_px_stream_run ufd int dl long to ulong
   loc = new uchar 16384 0
   urlen = ulong 0
   uhend = ulong 0
+  rcnt = ulong 0
   while lt urlen 16384 bound 256
+    if ge rcnt 250
+      ret 502
+    end
+    rcnt = add rcnt 1
     k = recv ufd g_ev_up_rsp urlen sub 16384 urlen 0
     if gt k 0
       urlen = add urlen ulong k
@@ -2545,10 +2766,10 @@ fn ev_px_stream_run ufd int dl long to ulong
       if or eq k -11 eq k -4
         now = monons
         if ge now dl
-          ret 502
+          ret 504
         end
         if le waitio ufd 1 sub dl now 0
-          ret 502
+          ret 504
         end
       else
         ret 502
@@ -2583,8 +2804,13 @@ end
 
 fn ev_px_spool_in ufd int spfd int dl long to long
   tot = ulong 0
+  it = ulong 0
   loc = new uchar 16000 0
   while lt tot 67108864 bound 65536
+    if ge it 65000
+      ret -1
+    end
+    it = add it 1
     k = recv ufd loc 0 16000 0
     if gt k 0
       uk = ulong k
@@ -2599,10 +2825,10 @@ fn ev_px_spool_in ufd int spfd int dl long to long
       if or eq k -11 eq k -4
         now = monons
         if ge now dl
-          ret -1
+          ret -2
         end
         if le waitio ufd 1 sub dl now 0
-          ret -1
+          ret -2
         end
       else
         ret -1
@@ -2631,6 +2857,16 @@ fn ev_px_spool_body spfd int off0 ulong tot ulong to void
   end
 end
 
+fn ev_px_cl_truncated tot ulong uhend ulong up_cl long to bool
+  if lt up_cl 0
+    ret false
+  end
+  if eq get g_ev_rmeta RM_METHOD 2
+    ret false
+  end
+  ret lt sub tot uhend ulong up_cl
+end
+
 fn ev_px_buffered_run ufd int dl long to ulong
   spfd = memfd ev_t_mfd_name 0 len ev_t_mfd_name 1
   if lt spfd 0
@@ -2639,6 +2875,10 @@ fn ev_px_buffered_run ufd int dl long to ulong
   end
   totl = ev_px_spool_in ufd int spfd dl
   x = fclose ufd
+  if eq totl -2
+    x = fclose int spfd
+    ret 504
+  end
   if lt totl 16
     x = fclose int spfd
     ret 502
@@ -2658,6 +2898,11 @@ fn ev_px_buffered_run ufd int dl long to ulong
     x = fclose int spfd
     ret 502
   end
+  up_cl = ev_rsp_parse_cl uhend
+  if or eq up_cl -2 ev_px_cl_truncated tot uhend up_cl
+    x = fclose int spfd
+    ret 502
+  end
   hlen = ev_px_build_rsp_hdr uhend get g_ev_px PX_HPOL
   if eq hlen 0
     x = fclose int spfd
@@ -2672,25 +2917,12 @@ fn ev_px_buffered_run ufd int dl long to ulong
   ret 0
 end
 
-fn ev_px_execute to ulong
-  if and eq get g_ev_rmeta RM_HAS_CL 1 gt get g_ev_rmeta RM_CL get g_ev_px PX_MAXB
-    x = ev_send_small ev_t_413 ev_t_b413 0
-    ret 0
-  end
-  if eq get g_ev_async_mode 0 1
-    put g_ev_want_proxy 0 1
-    ret 0
-  end
+fn ev_px_attempt rlen ulong loc view uchar 8192 to ulong
   ufd = ev_px_connect
   if lt ufd 0
-    ret 502
+    ret 591
   end
-  rlen = ev_px_build_req
   sdl = add monons 30000000000
-  loc = new uchar 8192 0
-  for i ulong rlen bound 8192
-    put loc i get g_ev_up_req i
-  end
   if ne ev_up_send_all int ufd part loc 0 rlen rlen sdl 0
     x = fclose int ufd
     ret 502
@@ -2706,10 +2938,59 @@ fn ev_px_execute to ulong
   end
   rdl = add monons rtmo
   if eq get g_ev_px PX_BUFFERED 1
-    rc = ev_px_buffered_run int ufd rdl
-    ret rc
+    ret ev_px_buffered_run int ufd rdl
   end
   rc = ev_px_stream_run int ufd rdl
   x = fclose int ufd
+  ret rc
+end
+
+fn ev_px_execute to ulong
+  if and eq get g_ev_rmeta RM_HAS_CL 1 gt get g_ev_rmeta RM_CL get g_ev_px PX_MAXB
+    x = ev_send_small ev_t_413 ev_t_b413 0
+    ret 0
+  end
+  if eq get g_ev_async_mode 0 1
+    put g_ev_want_proxy 0 1
+    ret 0
+  end
+  put g_ev_px_last_err 0 0
+  rlen = ev_px_build_req
+  if or eq rlen 0 gt rlen 8192
+    x = ev_send_small ev_t_400 ev_t_b400 0
+    ret 0
+  end
+  loc = new uchar 8192 0
+  for i ulong rlen bound 8192
+    put loc i get g_ev_up_req i
+  end
+  mc = get g_ev_rmeta RM_METHOD
+  idemp = and or eq mc 1 eq mc 2 or eq get g_ev_rmeta RM_HAS_CL 0 eq get g_ev_rmeta RM_CL 0
+  rc = ulong 502
+  for att ulong 3
+    rc = ev_px_attempt rlen loc
+    if eq rc 0
+      ret 0
+    end
+    can_retry = false
+    if eq rc 591
+      rc = 502
+      can_retry = true
+    else
+      if and idemp eq rc 502
+        can_retry = true
+      end
+    end
+    if and can_retry lt att 2
+      bo = long 50000000
+      if eq att 1
+        bo = 150000000
+      end
+      x = sleepns bo
+    else
+      break
+    end
+  end
+  put g_ev_px_last_err 0 rc
   ret rc
 end

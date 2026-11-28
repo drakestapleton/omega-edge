@@ -20,7 +20,7 @@ const ST_PREREAD ulong 1
 const ST_CONNECTING ulong 2
 const ST_RELAY ulong 3
 
-const PREREAD_TMO_NS long 10000000000
+const PREREAD_TMO_NS long 3000000000
 const CONNECT_TMO_NS long 5000000000
 const IDLE_TMO_NS long 3600000000000
 const SWEEP_NS long 250000000
@@ -49,8 +49,11 @@ const G_PERIP_DROP ulong 10
 const G_TMO_DROP ulong 11
 const G_TICK ulong 12
 const G_SANDBOX ulong 13
+const G_BIND_ANY ulong 14
+const G_MAX_SESS ulong 15
+const G_SAT_DROP ulong 16
 
-global g_cfg ulong 16
+global g_cfg ulong 24
 global g_time long 4
 global g_one uchar 4
 global g_sa uchar 16
@@ -99,7 +102,10 @@ text t_msg_start "omega-sni: listening 127.0.0.1:"
 text t_msg_perip " perip="
 text t_msg_err "omega-sni: bind/listen failed\n"
 text t_arg_sandbox "--sandbox"
+text t_arg_bindany "--bind-any"
+text t_arg_maxsess "--max-sess"
 text t_msg_sandbox " mode=sandbox"
+text t_msg_bindany " bind=0.0.0.0"
 
 note ---- basic byte & pollfd helpers ----
 
@@ -159,6 +165,7 @@ fn valid_sni_chars off ulong n ulong to bool
   if or eq n 0 gt n 253
     ret false
   end
+  prev = uchar 0
   for i ulong n bound 256
     c = get g_c2b add off i
     ok = false
@@ -177,6 +184,15 @@ fn valid_sni_chars off ulong n ulong to bool
     if not ok
       ret false
     end
+    if or eq i 0 eq add i 1 n
+      if or eq c 45 eq c 46
+        ret false
+      end
+    end
+    if and eq prev 46 eq c 46
+      ret false
+    end
+    prev = c
   end
   ret true
 end
@@ -220,7 +236,14 @@ fn parse_sni_ext ep ulong el ulong to ulong
   end
   q = add ep 2
   qend = add ep el
+  ncnt = ulong 0
+  seen = ulong 0
+  rt = SNI_REJECT
   while le add q 3 qend bound 16
+    if ge ncnt 15
+      ret SNI_REJECT
+    end
+    ncnt = add ncnt 1
     nt = ulong get g_c2b q
     nl = u16_c2b add q 1
     q = add q 3
@@ -228,17 +251,34 @@ fn parse_sni_ext ep ulong el ulong to ulong
       ret SNI_REJECT
     end
     if eq nt 0
-      ret match_sni q nl
+      if eq seen 1
+        ret SNI_REJECT
+      end
+      seen = 1
+      rt = match_sni q nl
+      if eq rt SNI_REJECT
+        ret SNI_REJECT
+      end
     end
     q = add q nl
   end
-  ret SNI_REJECT
+  if or eq seen 0 ne q qend
+    ret SNI_REJECT
+  end
+  ret rt
 end
 
 note parse_exts: scans TLS ClientHello extensions [p, ext_end) for type 0x0000 (SNI)
 fn parse_exts p0 ulong ext_end ulong to ulong
   p = p0
+  ecnt = ulong 0
+  seen = ulong 0
+  rt = SNI_REJECT
   while le add p 4 ext_end bound 256
+    if ge ecnt 250
+      ret SNI_REJECT
+    end
+    ecnt = add ecnt 1
     et = u16_c2b p
     el = u16_c2b add p 2
     p = add p 4
@@ -246,15 +286,66 @@ fn parse_exts p0 ulong ext_end ulong to ulong
       ret SNI_REJECT
     end
     if eq et 0
-      ret parse_sni_ext p el
+      if eq seen 1
+        ret SNI_REJECT
+      end
+      seen = 1
+      rt = parse_sni_ext p el
+      if eq rt SNI_REJECT
+        ret SNI_REJECT
+      end
     end
     p = add p el
   end
-  ret SNI_REJECT
+  if or eq seen 0 ne p ext_end
+    ret SNI_REJECT
+  end
+  ret rt
 end
 
 note parse_client_hello: inspects g_c2b[base .. base + dlen).
 note Returns SNI_NEED (0), RT_* (1..5), or SNI_REJECT (99).
+fn parse_ch_body base ulong hsend ulong to ulong
+  if or ne get g_c2b add base 9 3 gt get g_c2b add base 10 3
+    ret SNI_REJECT
+  end
+  p = add base 43
+  if ge p hsend
+    ret SNI_REJECT
+  end
+  sidlen = ulong get g_c2b p
+  if gt sidlen 32
+    ret SNI_REJECT
+  end
+  p = add p add 1 sidlen
+  if gt add p 2 hsend
+    ret SNI_REJECT
+  end
+  cslen = u16_c2b p
+  if or lt cslen 2 ne and cslen 1 0
+    ret SNI_REJECT
+  end
+  p = add p add 2 cslen
+  if ge p hsend
+    ret SNI_REJECT
+  end
+  cmlen = ulong get g_c2b p
+  if eq cmlen 0
+    ret SNI_REJECT
+  end
+  p = add p add 1 cmlen
+  if or eq p hsend gt add p 2 hsend
+    ret SNI_REJECT
+  end
+  extlen = u16_c2b p
+  p = add p 2
+  extend = add p extlen
+  if ne extend hsend
+    ret SNI_REJECT
+  end
+  ret parse_exts p extend
+end
+
 fn parse_client_hello base ulong dlen ulong to ulong
   if eq dlen 0
     ret SNI_NEED
@@ -287,45 +378,10 @@ fn parse_client_hello base ulong dlen ulong to ulong
   end
   hslen = u24_c2b add base 6
   hsend = add base add 9 hslen
-  recend = add base need
-  if or lt hslen 39 gt hsend recend
+  if or lt hslen 39 ne hsend add base need
     ret SNI_REJECT
   end
-  p = add base 43
-  if ge p hsend
-    ret SNI_REJECT
-  end
-  sidlen = ulong get g_c2b p
-  p = add p add 1 sidlen
-  if gt add p 2 hsend
-    ret SNI_REJECT
-  end
-  cslen = u16_c2b p
-  if or lt cslen 2 ne and cslen 1 0
-    ret SNI_REJECT
-  end
-  p = add p add 2 cslen
-  if ge p hsend
-    ret SNI_REJECT
-  end
-  cmlen = ulong get g_c2b p
-  if eq cmlen 0
-    ret SNI_REJECT
-  end
-  p = add p add 1 cmlen
-  if eq p hsend
-    ret SNI_REJECT
-  end
-  if gt add p 2 hsend
-    ret SNI_REJECT
-  end
-  extlen = u16_c2b p
-  p = add p 2
-  extend = add p extlen
-  if gt extend hsend
-    ret SNI_REJECT
-  end
-  ret parse_exts p extend
+  ret parse_ch_body base hsend
 end
 
 note ---- PROXY protocol v1 formatter ----
@@ -411,13 +467,18 @@ end
 note ---- session table management ----
 
 fn init_tables to void
-  for i ulong MAX_SESS bound 384
-    put g_free i sub sub MAX_SESS 1 i
+  maxs = get g_cfg G_MAX_SESS
+  if or eq maxs 0 gt maxs MAX_SESS
+    maxs = MAX_SESS
+    put g_cfg G_MAX_SESS maxs
+  end
+  for i ulong maxs bound 384
+    put g_free i sub sub maxs 1 i
     put g_st i ST_FREE
     put g_cfd i -1
     put g_bfd i -1
   end
-  put g_cfg G_FREETOP MAX_SESS
+  put g_cfg G_FREETOP maxs
   put g_cfg G_NACT 0
 end
 
@@ -487,7 +548,9 @@ end
 
 fn sess_accept cfd int now long to void
   nact = get g_cfg G_NACT
-  if ge nact MAX_SESS
+  maxs = get g_cfg G_MAX_SESS
+  if ge nact maxs
+    put g_cfg G_SAT_DROP add get g_cfg G_SAT_DROP 1
     x = fclose cfd
     ret
   end
@@ -885,11 +948,7 @@ fn add_sess_pfd np0 ulong s ulong to ulong
 end
 
 fn build_pollfds lfd int to ulong
-  lev = ulong 0
-  if lt get g_cfg G_NACT MAX_SESS
-    lev = 1
-  end
-  np = add_pfd_entry 0 lfd lev 0 0
+  np = add_pfd_entry 0 lfd 1 0 0
   nact = get g_cfg G_NACT
   for k ulong nact bound 384
     np = add_sess_pfd np get g_act k
@@ -969,13 +1028,16 @@ fn dispatch_one s ulong side ulong rev ulong now long to void
 end
 
 fn accept_burst lfd int now long to void
+  maxs = get g_cfg G_MAX_SESS
   for b ulong 64
-    if ge get g_cfg G_NACT MAX_SESS
-      ret
-    end
     cfd = accept lfd 526336
     if lt cfd 0
       ret
+    end
+    if ge get g_cfg G_NACT maxs
+      put g_cfg G_SAT_DROP add get g_cfg G_SAT_DROP 1
+      x = fclose int cfd
+      continue
     end
     x = sockopt int cfd 6 1 g_one 0 4
     sess_accept int cfd now
@@ -1036,18 +1098,18 @@ end
 
 note ---- CLI parsing, listener setup, startup banner ----
 
-fn has_sandbox_flag to ulong
+fn has_flag target view uchar * to ulong
   ac = argcnt
   if le ac 1
     ret 0
   end
   i = ulong 1
-  while lt i ulong ac bound 16
+  while lt i ulong ac bound 32
     n = argread i g_arg 0 31
-    if eq n long len t_arg_sandbox
+    if eq n long len target
       ok = true
-      for j ulong len t_arg_sandbox bound 16
-        if ne get g_arg j get t_arg_sandbox j
+      for j ulong len target bound 32
+        if ne get g_arg j get target j
           ok = false
         end
       end
@@ -1085,6 +1147,30 @@ fn parse_u64_arg idx ulong defv ulong minv ulong maxv ulong to ulong
   ret v
 end
 
+fn parse_named_u64_flag target view uchar * defv ulong minv ulong maxv ulong to ulong
+  ac = argcnt
+  if le ac 2
+    ret defv
+  end
+  i = ulong 1
+  while lt add i 1 ulong ac bound 32
+    n = argread i g_arg 0 31
+    if eq n long len target
+      ok = true
+      for j ulong len target bound 32
+        if ne get g_arg j get target j
+          ok = false
+        end
+      end
+      if ok
+        ret parse_u64_arg add i 1 defv minv maxv
+      end
+    end
+    i = add i 1
+  end
+  ret defv
+end
+
 fn make_listener port ulong to long
   fd = socknew 2 526337 0
   if lt fd 0
@@ -1101,8 +1187,10 @@ fn make_listener port ulong to long
   put g_sa 1 0
   put g_sa 2 uchar shr port 8
   put g_sa 3 uchar and port 255
-  put g_sa 4 127
-  put g_sa 7 1
+  if eq get g_cfg G_BIND_ANY 0
+    put g_sa 4 127
+    put g_sa 7 1
+  end
   if eq r 0
     r = bind int fd g_sa 0 16
   end
@@ -1156,6 +1244,12 @@ fn log_started port ulong perip ulong to void
       p = add p 1
     end
   end
+  if eq get g_cfg G_BIND_ANY 1
+    for i ulong len t_msg_bindany bound 32
+      put g_log p get t_msg_bindany i
+      p = add p 1
+    end
+  end
   put g_log p 10
   p = add p 1
   x = write 2 g_log 0 p
@@ -1195,27 +1289,7 @@ fn pin_cpu core ulong to void
 end
 
 fn parse_workers_flag to ulong
-  ac = argcnt
-  if le ac 2
-    ret 4
-  end
-  i = ulong 1
-  while lt add i 1 ulong ac bound 16
-    n = argread i g_arg 0 31
-    if eq n long len t_arg_workers
-      ok = true
-      for j ulong len t_arg_workers bound 16
-        if ne get g_arg j get t_arg_workers j
-          ok = false
-        end
-      end
-      if ok
-        ret parse_u64_arg add i 1 4 1 16
-      end
-    end
-    i = add i 1
-  end
-  ret 4
+  ret parse_named_u64_flag t_arg_workers 4 1 16
 end
 
 fn run_worker port ulong core ulong ppid long to void
@@ -1259,7 +1333,9 @@ end
 
 fn main to int
   raise_nofile
-  put g_cfg G_SANDBOX has_sandbox_flag
+  put g_cfg G_SANDBOX has_flag t_arg_sandbox
+  put g_cfg G_BIND_ANY has_flag t_arg_bindany
+  put g_cfg G_MAX_SESS parse_named_u64_flag t_arg_maxsess MAX_SESS 8 MAX_SESS
   port = parse_u64_arg 1 DEF_PORT 1024 65535
   perip = parse_u64_arg 2 DEF_PERIP 1 4096
   nwrk = parse_workers_flag

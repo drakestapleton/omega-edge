@@ -1,0 +1,12 @@
+date_utc=2026-11-28T14:07:23Z
+hostname=hub
+uname=Linux hub 7.0.0-1023-raspi #23-Ubuntu SMP PREEMPT_DYNAMIC Sat Oct 31 00:19:11 UTC 2026 aarch64 GNU/Linux
+omc_path=~/work/pi-standalone/bin/omc
+omc_sha256=28fca13d44054e26f78c33d1753fd5c005d08e9144d95985c90bd75b60885072
+edge_opt_sha256=0b713cb852450126bf4bd6f30fa68b49518ee3cc5b812c382495f23deb22450d
+edge_opt_bytes=442244
+sni_opt_sha256=e10bbd4eb77f8e8eb80cf9ac56db6e095fabcd41f7366a789ad044b3a9015971
+sni_opt_bytes=29516
+lan_ip_hub=192.168.1.192
+lan_ip_macbook=192.168.1.193
+lan_ip_spark=192.168.1.108

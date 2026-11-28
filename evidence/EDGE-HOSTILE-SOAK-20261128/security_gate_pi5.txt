@@ -1,0 +1,30 @@
+[PASS] symlink:/ok.txt: status=200 bytes=20
+[PASS] symlink:/realdir/sub/: status=200 bytes=7
+[PASS] symlink:/leaf_sym.txt: status=403 bytes=14
+[PASS] symlink:/symdir/hostname: status=403 bytes=14
+[PASS] symlink:/symdir/: status=403 bytes=14
+[PASS] symlink:/symdir: status=403 bytes=14
+[PASS] symlink://symdir//hostname: status=403 bytes=14
+[PASS] symlink:/realdir/deep_sym/hostname: status=403 bytes=14
+[PASS] symlink:/idx_sym_dir/: status=403 bytes=14
+[PASS] symlink:/idx_sym_dir: status=403 bytes=14
+[PASS] trap4:long_seg_300: status=403
+[PASS] trap4:deep_70_segs: status=302
+[PASS] trap4:long_uri_1100: status=400
+[PASS] tls12_refused:direct_edge: refused (SSLError)
+[PASS] tls12_refused:chained_sni: refused (SSLError)
+[PASS] unknown_sni:omega_sni: tls_refused (SSLEOFError)
+[PASS] unknown_sni:direct_edge: tls_refused (SSLError)
+[PASS] smuggling:cl_te: status=400
+[PASS] smuggling:te_cl: status=400
+[PASS] smuggling:dup_cl: status=400
+[PASS] smuggling:get_te: status=400
+[PASS] smuggling:dotdot_traversal: status=403
+[PASS] smuggling:missing_host_h11: status=400
+[PASS] smuggling:dup_host_h11: status=400
+[PASS] smuggling:bad_req_line: status=400
+[PASS] parity:chained:TLS_CHACHA20_POLY1305_SHA256: rc=0 bytes=57703/57703 sha=0c7dbbd806a43a81
+[PASS] parity:chained:TLS_AES_128_GCM_SHA256: rc=0 bytes=57703/57703 sha=0c7dbbd806a43a81
+[PASS] parity:chained:TLS_AES_256_GCM_SHA384: rc=0 bytes=57703/57703 sha=0c7dbbd806a43a81
+
+SUMMARY: 28/28 PASS

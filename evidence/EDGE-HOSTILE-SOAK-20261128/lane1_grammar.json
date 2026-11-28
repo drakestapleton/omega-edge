@@ -1,0 +1,427 @@
+{
+  "passed": 70,
+  "total": 70,
+  "all_pass": true,
+  "results": [
+    {
+      "category": "liveness",
+      "name": "baseline_direct",
+      "ok": true,
+      "detail": "status=200 sha=78283f7e904b"
+    },
+    {
+      "category": "liveness",
+      "name": "baseline_chained",
+      "ok": true,
+      "detail": "status=200 sha=78283f7e904b"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "ooo_client_finished_first",
+      "ok": true,
+      "detail": "tls_alert(desc=10)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "ooo_server_hello_from_client",
+      "ok": true,
+      "detail": "tls_alert(desc=10)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "ooo_appdata_before_hs",
+      "ok": true,
+      "detail": "tls_alert(desc=10)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "ext_150_empty_trap4",
+      "ok": true,
+      "detail": "tls_alert(desc=50)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "ext_20_sni_entries_trap4",
+      "ok": true,
+      "detail": "tls_alert(desc=50)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "ext_20_alpn_entries_trap4",
+      "ok": true,
+      "detail": "rec_type=22 bytes=868"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "ext_40_key_shares_trap4",
+      "ok": true,
+      "detail": "rec_type=22 bytes=853"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "ciphers_300_trap4",
+      "ok": true,
+      "detail": "rec_type=22 bytes=854"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "dup_supported_versions",
+      "ok": true,
+      "detail": "tls_alert(desc=47)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "dup_key_share",
+      "ok": true,
+      "detail": "tls_alert(desc=47)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "dup_sni_ext",
+      "ok": true,
+      "detail": "tls_alert(desc=47)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "trunc_ext_len",
+      "ok": true,
+      "detail": "tls_alert(desc=50)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "trailing_ch_garbage",
+      "ok": true,
+      "detail": "tls_alert(desc=50)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "zero_comp_methods",
+      "ok": true,
+      "detail": "tls_alert(desc=50)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "nonzero_comp_method",
+      "ok": true,
+      "detail": "tls_alert(desc=47)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "legacy_ver_0200",
+      "ok": true,
+      "detail": "tls_alert(desc=70)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "downgrade_tls12_only",
+      "ok": true,
+      "detail": "tls_alert(desc=40)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "downgrade_tls10_rec",
+      "ok": true,
+      "detail": "tls_alert(desc=40)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "downgrade_ssl30",
+      "ok": true,
+      "detail": "tls_alert(desc=40)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "bad_rec_ver_0400",
+      "ok": true,
+      "detail": "tls_alert(desc=70)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "trunc_3byte_hdr_eof",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "trunc_200_decl_40_eof",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "trunc_200_decl_40_stalled",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "zero_len_hs_rec",
+      "ok": true,
+      "detail": "tls_alert(desc=10)"
+    },
+    {
+      "category": "tls13_direct",
+      "name": "oversize_rec_16645",
+      "ok": true,
+      "detail": "rst"
+    },
+    {
+      "category": "tls13_downgrade",
+      "name": "stdlib_tls12_direct",
+      "ok": true,
+      "detail": "refused(SSLError)"
+    },
+    {
+      "category": "tls13_downgrade",
+      "name": "stdlib_tls12_chained",
+      "ok": true,
+      "detail": "refused(SSLError)"
+    },
+    {
+      "category": "tls13_aead",
+      "name": "bad_cfin_tag_direct",
+      "ok": true,
+      "detail": "resp_rty=23 len=19"
+    },
+    {
+      "category": "tls13_aead",
+      "name": "bad_cfin_tag_chained",
+      "ok": true,
+      "detail": "resp_rty=23 len=19"
+    },
+    {
+      "category": "tls13_post_hs",
+      "name": "bad_app_aead_tag",
+      "ok": true,
+      "detail": "alert=[2, 20]"
+    },
+    {
+      "category": "tls13_post_hs",
+      "name": "post_hs_ooo_handshake_ity22",
+      "ok": true,
+      "detail": "alert=[2, 10]"
+    },
+    {
+      "category": "tls13_post_hs",
+      "name": "inner_ity_zero",
+      "ok": true,
+      "detail": "alert=[2, 10]"
+    },
+    {
+      "category": "l4_sni",
+      "name": "oversized_sni_254",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "oversized_sni_500",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "oversized_sni_2000",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "nul_byte_mid",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "nul_byte_lead",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "leading_dot",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "trailing_dot",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "double_dot",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "unknown_sni",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "plaintext_http",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "sni_300_exts_trap4",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "sni_20_names_trap4",
+      "ok": true,
+      "detail": "eof"
+    },
+    {
+      "category": "l4_sni",
+      "name": "slowloris_preread",
+      "ok": true,
+      "detail": "evicted=True dt=3.03s"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "cl_te",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "te_cl",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "te_te",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "get_te",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "te_space_colon",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "dup_cl",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "signed_cl",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "nul_in_hdr",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "ctl_in_hdr_val",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "bare_lf",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "missing_host",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "dup_host",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "hdr_count_260",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "hdr_line_4200",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "hdr_total_16500",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "category": "http_smuggling",
+      "name": "dotdot_traversal",
+      "ok": true,
+      "detail": "status=403"
+    },
+    {
+      "category": "http_slowloris",
+      "name": "partial_hdr_trickle",
+      "ok": true,
+      "detail": "evicted=True dt=5.24s"
+    },
+    {
+      "category": "http_slowloris",
+      "name": "partial_tls_rec_trickle",
+      "ok": true,
+      "detail": "evicted=True dt=5.25s"
+    },
+    {
+      "category": "saturation",
+      "name": "edge_503_and_drop_shedding",
+      "ok": true,
+      "detail": "held=128 shed_503=12 drop_shed=45 ok_200=0"
+    },
+    {
+      "category": "saturation",
+      "name": "edge_clean_slot_reuse_10x",
+      "ok": true,
+      "detail": "reuse_ok=10/10"
+    },
+    {
+      "category": "saturation",
+      "name": "sni_drop_shedding",
+      "ok": true,
+      "detail": "sni_dropped=16"
+    },
+    {
+      "category": "liveness",
+      "name": "post_exhaustion_direct",
+      "ok": true,
+      "detail": "status=200 sha=78283f7e904b"
+    },
+    {
+      "category": "liveness",
+      "name": "post_exhaustion_chained",
+      "ok": true,
+      "detail": "status=200 sha=78283f7e904b"
+    }
+  ]
+}
