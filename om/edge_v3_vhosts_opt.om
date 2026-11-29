@@ -183,10 +183,10 @@ fn ev_set_up_uri_direct to void
   u0 = get g_ev_rmeta RM_U0
   u1 = get g_ev_rmeta RM_U1
   n = sub u1 u0
-  if gt n 1000
-    n = 1000
+  if gt n 1024
+    n = 1024
   end
-  for i ulong n bound 1000
+  for i ulong n bound 1024
     put g_ev_up_uri i get g_ev_req add u0 i
   end
   put g_ev_up_ulen 0 n
@@ -199,10 +199,10 @@ fn ev_set_up_uri_prefix pre view uchar * s0 ulong s1 ulong to void
     p = add p 1
   end
   sl = sub s1 s0
-  if gt add p sl 1000
-    sl = sub 1000 p
+  if gt add p sl 1024
+    sl = sub 1024 p
   end
-  for i ulong sl bound 1000
+  for i ulong sl bound 1024
     put g_ev_up_uri p get g_ev_req add s0 i
     p = add p 1
   end
@@ -901,6 +901,11 @@ fn ev_route_interplane to void
   u1 = get g_ev_rmeta RM_U1
   plen = sub q1 u0
   if ev_req_eq u0 plen ev_t_p_oc
+    mc = get g_ev_rmeta RM_METHOD
+    if and ne mc 1 and ne mc 2 ne mc 3
+      x = ev_send_small ev_t_405 ev_t_b405 2
+      ret
+    end
     x = ev_send_redir_txt ev_t_301 ev_t_p_oc_s SP_IP_STATIC
     ret
   end
@@ -919,7 +924,7 @@ fn ev_route_interplane to void
     ret
   end
   if ev_req_starts u0 plen ev_t_p_oc_s
-    ev_route_interplane_proxy 18490 HP_PLAYGROUND 32768 10 0
+    ev_route_interplane_proxy 18490 HP_PLAYGROUND 65536 10 0
     ret
   end
   if ev_req_starts u0 plen ev_t_p_st_s

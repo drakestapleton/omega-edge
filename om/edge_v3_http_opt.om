@@ -159,6 +159,7 @@ text ev_t_csp_none "Content-Security-Policy: default-src 'none'; frame-ancestors
 text ev_t_csp_hiveb "Content-Security-Policy: default-src 'none'; style-src 'self'; frame-ancestors 'none'; form-action 'none'"
 text ev_t_csp_ip_st "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://dropyoururl.app; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 text ev_t_csp_strands "Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+text ev_t_csp_playground "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 text ev_t_csp_forged "Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 text ev_t_csp_hopbot "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 text ev_t_csp_nowoff "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
@@ -2440,7 +2441,7 @@ fn ev_rsp_drop_hdr l0 ulong nlen ulong hpol ulong to bool
     end
   end
   if eq hpol HP_PLAYGROUND
-    if or ev_rsp_ieq l0 nlen ev_t_h_xcto or ev_rsp_ieq l0 nlen ev_t_h_hsts ev_rsp_ieq l0 nlen ev_t_h_rp
+    if or ev_rsp_ieq l0 nlen ev_t_h_xcto or ev_rsp_ieq l0 nlen ev_t_h_hsts or ev_rsp_ieq l0 nlen ev_t_h_rp ev_rsp_ieq l0 nlen ev_t_h_csp
       ret true
     end
   end
@@ -2479,10 +2480,7 @@ fn ev_px_inject_hdrs p0 ulong hpol ulong has_safe_csp ulong to ulong
     p = ev_hb_ln p ev_t_hsts_sub
     p = ev_hb_ln p ev_t_nosniff
     p = ev_hb_ln p ev_t_ref_none
-    if eq has_safe_csp 0
-      p = ev_hb_ln p ev_t_csp_strands
-    end
-    ret p
+    ret ev_hb_ln p ev_t_csp_playground
   end
   if eq hpol HP_GIT
     p = ev_hb_ln p ev_t_hsts_sub
