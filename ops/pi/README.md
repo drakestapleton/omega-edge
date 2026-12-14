@@ -48,12 +48,12 @@ sha256sum original edge sitemap reads projection om/omega_edge_v3_pi.om sync-for
 
 | File | SHA-256 after |
 | --- | --- |
-| om/omega_edge_v3_pi.om | `9971b0029fad7701617b70f3b2ffad7daa761b85cf639682d299214aee883111` |
-| edge | `c023f97e36184afacb62d58c3aac888d69011ad8e81bd4ee99f07f9e2a9f20d5` |
-| sitemap | `9a2a33d5673ac82a2f090fe5bf0362758f6cf68f26677ce557ef743ee3c89e29` |
+| om/omega_edge_v3_pi.om | `83bbf229c14cda4dfb5824b794f968e81be01eb1c4214b786b9c63acb9fe4466` |
+| edge | `ef04ef2ab005de373408734dffcb3f2069b1b3cb0604c5ae34877505a81f922e` |
+| sitemap | `cd42ca804b7b19abb0b05006506cbabdac52c569155e1d5ff7bfcdd23c5cc6aa` |
 | reads | `29e334da776025a45d63710dcb9869edfc92191b5c686e66be9c5c0e2dccddfd` |
-| projection | `f4b4f9852aaecf59c4b273713163c933ee2fe4686f83e99bc2ad55010147e65a` |
-| sync-forge-store.sh | `7745af628bd8cd867bffa33ea1cfc4b2e77f8021564d088a873b36faf377b3da` |
+| projection | `07ddfacf5a801e06bbab7c5918531a6272585db41d354b33cd180662b3c4116a` |
+| sync-forge-store.sh | `bfe0b324c7620426082d15ef3d60832b9df76bbc3091a61e6cc4612d9ddd11bf` |
 
 Run `reads` after checking and making the built programs executable. It uses
 the same admission function as the service with synthetic clients and a
@@ -97,7 +97,8 @@ cat expected.xml expected.tsv > expected
 cmp expected actual
 rc=0
 cat demo.tsv demo.tsv | ./projection > refused || rc=$?
-test "$rc" = 19 && test ! -s refused
+test "$rc" = 19
+test ! -s refused
 ```
 
 Run the sitemap program **inside a disposable root** containing copies of
@@ -110,7 +111,7 @@ static builder owns the non-project routes. The catalog owns the project
 routes. The browser has a direct Explore link when the index is unavailable.
 
 Refuse missing input (10), a broken closing tag (13), a truncated row (14),
-an invalid public slug or commit (15), an empty public projection (16) and
+an invalid public slug or commit (15), a zero-row input (16) and
 a repeated name (19). Check byte identity of both previous outputs after
 each refusal. Each output is staged before publication and replaced by
 rename. The two renames are separate operations.
@@ -195,6 +196,15 @@ mv saved.xml "$out"
 ./sitemap --verify < first
 cmp "$out" expected.xml
 cmp "$tab" expected.tsv
+sed 's/public$/private/' demo.tsv > "$catfile"
+./sitemap
+test ! -s "$tab"
+sed '/drakestapleton/d' expected.xml | cmp - "$out"
+: > "$catfile"
+rc=0
+./sitemap || rc=$?
+test "$rc" = 16
+test ! -s "$tab"
 echo 'PASS public projection, push checks, strict sitemap, stale generation and rename recovery'
 ```
 
@@ -204,8 +214,11 @@ Use the existing system service with its working directory at the filesystem
 root. Validate the new XML and the TSV before deploying the browser index.
 Install the verified service before enabling the push hook. The hook
 requires an existing public row on both sides. A registration or visibility
-change uses the existing registration process separately. The hook checks
-the row first with `--before`, starts the service after syncing, then
+change uses the existing registration process separately. The hook selects only an eligible default ref. It checks the
+synced ref on both hosts, holds the project lock and catalog lock in the
+same order as ipl and checks identity and visibility again immediately
+before writing on the hub. The transport excludes each active lock and the
+registration row. The hook checks the public row first with `--before`, starts the service after syncing, then
 uses `--verify` to require the exact new row and byte equality of both
 files with a fresh projection. Both checks read a single row on standard
 input. Neither writes files. A job already running against older data may

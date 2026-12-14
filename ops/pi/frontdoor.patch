@@ -99,7 +99,21 @@
 +    allow = 1
    end
    rep = new uchar 8 0
-@@ -11737,4 +11740,9 @@
+@@ -9054,4 +9057,5 @@
+ text ev_t_retry20 "Retry-After: 20"
+ text ev_t_allow_gh "Allow: GET, HEAD"
++text ev_t_allow_post "Allow: POST"
+ text ev_t_allow_ghp "Allow: GET, HEAD, POST"
+ text ev_t_idx "index.html"
+@@ -9719,4 +9723,7 @@
+     p = ev_hb_ln p ev_t_allow_gh
+   else
++    if eq allow_mode 3
++      p = ev_hb_ln p ev_t_allow_post
++    end
+     if eq allow_mode 2
+       p = ev_hb_ln p ev_t_allow_ghp
+@@ -11737,4 +11744,9 @@
  text ev_t_r_wdrake "https://www.drakestapleton.com"
  text ev_t_p_sitemap "/sitemap.xml"
 +text ev_t_p_soak "/live-soak.json"
@@ -109,7 +123,7 @@
 +text ev_t_p_playrun "/omega/compile/api"
  text ev_t_p_search "/search"
  text ev_t_p_search_s "/search/"
-@@ -12286,4 +12294,13 @@
+@@ -12286,4 +12298,13 @@
  end
 
 +note The JSON sandbox on the product page shares the existing playground handler and limits.
@@ -123,12 +137,12 @@
 +
  fn ev_route_aienos to void
    u0 = get g_ev_rmeta RM_U0
-@@ -12292,4 +12309,12 @@
+@@ -12292,4 +12313,12 @@
    plen = sub q1 u0
    mc = get g_ev_rmeta RM_METHOD
 +  if ev_req_eq u0 plen ev_t_p_playrun
 +    if ne mc 3
-+      x = ev_send_small ev_t_405 ev_t_b405 2
++      x = ev_send_small ev_t_405 ev_t_b405 3
 +      ret
 +    end
 +    ev_playground
@@ -136,14 +150,14 @@
 +  end
    if ev_req_starts u0 plen ev_t_p_aien_api_s
      ev_route_allen_api add u0 10 sub plen 10
-@@ -12846,5 +12871,5 @@
+@@ -12846,5 +12875,5 @@
        end
      end
 -    if is_heavy
 +    if and is_heavy ne mc 3
        if not ev_rl_gate RL_Z_FORGE_BOT_IP RL_CZ_FORGE_BOT 0
          ret
-@@ -12908,9 +12933,5 @@
+@@ -12908,9 +12937,5 @@
    end
    if ev_req_starts u0 plen ev_t_p_oc_s
 -    p_oc = ulong 18490
@@ -154,7 +168,7 @@
 +    ev_playground
      ret
    end
-@@ -12931,4 +12952,25 @@
+@@ -12931,4 +12956,25 @@
    end
    mc = get g_ev_rmeta RM_METHOD
 +  if ev_req_eq u0 plen ev_t_p_ptsv

@@ -244,6 +244,7 @@ end
 
 fn catalog n ulong to void
   pos = ulong 0
+  anyrows = false
   while lt pos n bound 1048576
     start = pos
     while lt pos n bound 4096
@@ -257,10 +258,11 @@ fn catalog n ulong to void
     end
     if gt pos start
       project start pos
+      anyrows = true
     end
     pos = add pos 1
   end
-  if eq get outlens 1 0
+  if not anyrows
     exit 16
   end
   if ne get wantlen 0 0
