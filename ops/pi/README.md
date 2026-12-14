@@ -48,29 +48,53 @@ sha256sum original edge sitemap reads projection om/omega_edge_v3_pi.om sync-for
 
 | File | SHA-256 after |
 | --- | --- |
-| om/omega_edge_v3_pi.om | `67c10f1a9ecacc4eb0be93198d61f9a69dd4f80f83fa1b43ed40823abcb50a87` |
-| edge | `e40f3d5a21bdb66867dcd828f08df0e34312ab7751aa17279d72bb4392536a8b` |
-| sitemap | `f20569f496acfcef361175f8ec7c1807a630821a7a7c168683a9070bbb6a292b` |
-| reads | `a424665ceb122e26784e03990223319b5777d6d7d6b2fbc043fa8814ee5588f6` |
-| projection | `cc322b689010718a3fa5ff6504eb19ae947ac992717ddfbbcd11ff880cd8d786` |
-| sync-forge-store.sh | `0a30f3a19fb240efcef2e12eab5298b5a19d0f12583b14012bb5df7d4f20d160` |
+| om/omega_edge_v3_pi.om | `9971b0029fad7701617b70f3b2ffad7daa761b85cf639682d299214aee883111` |
+| edge | `c023f97e36184afacb62d58c3aac888d69011ad8e81bd4ee99f07f9e2a9f20d5` |
+| sitemap | `9a2a33d5673ac82a2f090fe5bf0362758f6cf68f26677ce557ef743ee3c89e29` |
+| reads | `29e334da776025a45d63710dcb9869edfc92191b5c686e66be9c5c0e2dccddfd` |
+| projection | `f4b4f9852aaecf59c4b273713163c933ee2fe4686f83e99bc2ad55010147e65a` |
+| sync-forge-store.sh | `7745af628bd8cd867bffa33ea1cfc4b2e77f8021564d088a873b36faf377b3da` |
 
 Run `reads` after checking and making the built programs executable. It uses
-synthetic clients and a synthetic clock. The previous source fails with code
-21. The new source admits 30 sequential public reads per client at one
-instant. The existing concurrency limits still apply. The heavier read class
-recovers a full burst within ten seconds. The ordinary class retains its
-faster refill. POST and search have separate budgets.
+the same admission function as the service with synthetic clients and a
+synthetic clock. Two clients each get 30 sequential public reads from full
+buckets. The heavier class shares a 60-request burst and four requests per
+second of sustained capacity. The IP budget refills within ten seconds.
+Existing concurrency limits still apply. POST and search keep their separate
+budgets. The first control lowers the individual burst. The second leaves
+one burst for both readers.
 
 The following check includes a name already listed by the static builder, an
 unpublished name and a near match for the visibility field. Only the public
 entry should appear, once in the XML and once as a name and short commit.
 
 ```sh
-chmod 700 reads projection
+chmod 700 reads projection sitemap
 ./reads
-printf 'demo\tfixture\tmain\t%040d\tpublic\nhidden\tfixture\tmain\t%040d\tprivate\nother\tfixture\tmain\t%040d\tpublic-old\n' 1 2 3 > demo.tsv
-./projection < demo.tsv
+sed 's/RL_READ_BURST ulong 30000/RL_READ_BURST ulong 20000/' reads.om > smaller.om
+sed 's/RL_READ_GLOBAL ulong 60000/RL_READ_GLOBAL ulong 30000/' reads.om > shared.om
+"$OMC" < smaller.om > smaller
+"$OMC" < shared.om > shared
+chmod 700 smaller shared
+rc=0
+./smaller || rc=$?
+test "$rc" = 21
+rc=0
+./shared || rc=$?
+test "$rc" = 22
+rev=abcde12345abcde12345abcde12345abcde12345
+printf 'demo\tfixture\tmain\t%s\tpublic\nhidden\tfixture\tmain\t%s\tprivate\nother\tfixture\tmain\t%s\tpublic-old\n' "$rev" "$rev" "$rev" > demo.tsv
+cat > expected.xml <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://interplane.io/</loc></url>
+  <url><loc>https://interplane.io/drakestapleton/demo</loc></url>
+</urlset>
+XML
+printf 'demo\tabcde1234\n' > expected.tsv
+cat expected.xml expected.tsv > expected
+./projection < demo.tsv > actual
+cmp expected actual
 rc=0
 cat demo.tsv demo.tsv | ./projection > refused || rc=$?
 test "$rc" = 19 && test ! -s refused
@@ -91,12 +115,109 @@ a repeated name (19). Check byte identity of both previous outputs after
 each refusal. Each output is staged before publication and replaced by
 rename. The two renames are separate operations.
 
+The reachability of a project in this index requires exactly one public
+catalog row and a match on its name and project id. The native builder
+emits a fixed XML declaration, one URL per line with two spaces and a
+literal path. Unknown input formats stop both writes. Static project URLs
+are discarded before rebuilding from the public catalog.
+
+Continue in the same isolated directory, using GNU sed on Linux. Exercise
+visibility changes, an absent name, identity drift, repeated names,
+invalid XML formatting, timer overlap and failure on the second rename.
+
+```sh
+work=$(mktemp -d "$PWD/cases-XXXXXX")
+cp sitemap demo.tsv expected.* "$work/"
+cd "$work"
+web=var/www/interplane.io
+store=var/lib/interplane-forge/store
+mkdir -p "$web" "$store"
+catfile="$store/catalog.tsv"
+xml="$web/sitemap.xml"
+out="$web/sitemap-full.xml"
+tab="$web/projects.tsv"
+cp demo.tsv "$catfile"
+sed '/^<\/urlset>/i\  <url><loc>https://interplane.io/drakestapleton/hidden</loc></url>\n  <url><loc>https://interplane.io/drakestapleton/missing</loc></url>' expected.xml > canonical
+cp canonical "$xml"
+./sitemap
+cmp "$out" expected.xml
+cmp "$tab" expected.tsv
+head -1 demo.tsv > first
+sed 's/abcde1234/fedcb4321/g' first > next
+./sitemap --before < next
+./sitemap --verify < first
+for issue in absent id private duplicate; do
+  case "$issue" in
+    absent) sed '/^demo/d;s/^other.*public-old$/extra\tfixture\tmain\tabcde12345abcde12345abcde12345abcde12345\tpublic/' demo.tsv > "$catfile";;
+    id) sed '1s/fixture/another/' demo.tsv > "$catfile";;
+    private) sed '1s/public$/private/;3s/public-old$/public/' demo.tsv > "$catfile";;
+    duplicate) cat demo.tsv first > "$catfile";;
+  esac
+  rc=0
+  ./sitemap --before < next || rc=$?
+  case "$issue" in duplicate) test "$rc" = 19;; *) test "$rc" = 20;; esac
+  cmp "$out" expected.xml
+  cmp "$tab" expected.tsv
+done
+cp demo.tsv "$catfile"
+for change in indent multiline; do
+  case "$change" in
+    indent) sed '/hidden/s/^  //' canonical > "$xml";;
+    multiline) sed '/hidden/s/<url><loc>/<url>\n    <loc>/' canonical > "$xml";;
+  esac
+  rc=0
+  ./sitemap || rc=$?
+  test "$rc" = 13
+  cmp "$out" expected.xml
+  cmp "$tab" expected.tsv
+done
+cp canonical "$xml"
+rc=0
+./sitemap --verify < next || rc=$?
+test "$rc" = 20
+cat next > "$catfile"
+rc=0
+./sitemap --verify < next || rc=$?
+test "$rc" = 22
+./sitemap
+./sitemap --verify < next
+printf 'demo\tfedcb4321\n' | cmp - "$tab"
+mv "$out" saved.xml
+mkdir "$out"
+cp demo.tsv "$catfile"
+rc=0
+./sitemap || rc=$?
+test "$rc" = 18
+cmp "$tab" expected.tsv
+rmdir "$out"
+mv saved.xml "$out"
+./sitemap
+./sitemap --verify < first
+cmp "$out" expected.xml
+cmp "$tab" expected.tsv
+echo 'PASS public projection, push checks, strict sitemap, stale generation and rename recovery'
+```
+
 ## Publish and verify
 
 Use the existing system service with its working directory at the filesystem
 root. Validate the new XML and the TSV before deploying the browser index.
-The push hook starts that same service after the updated public catalog
-reaches the hub. The existing timer remains a fallback.
+Install the verified service before enabling the push hook. The hook
+requires an existing public row on both sides. A registration or visibility
+change uses the existing registration process separately. The hook checks
+the row first with `--before`, starts the service after syncing, then
+uses `--verify` to require the exact new row and byte equality of both
+files with a fresh projection. Both checks read a single row on standard
+input. Neither writes files. A job already running against older data may
+finish first. The hook retries once and reports failure if either file is
+still behind. The timer remains a fallback. The worker opens the current
+TSV and XML files on each read.
+
+Each rename is atomic on its own. If the second rename fails, the TSV can
+be newer than the XML. Treat exit 18 and a failed comparison (22) as
+unconfirmed publication. Restore the destination permissions or space and
+start the existing service again. Verify both files before reporting
+success. Keep the last recoverable copies until this check passes.
 
 Test the two website workers on the isolated listener first. The AienOS
 POST route forwards to the existing Pi compiler. A request for the live

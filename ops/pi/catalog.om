@@ -1,5 +1,10 @@
 note SPDX-License-Identifier: Apache-2.0
 note Static sitemap and public catalog share one projection. No project ids, paths or descriptions.
+text sthead "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+text stloc "  <url><loc>https://interplane.io/"
+text stend "</loc></url>"
+text author "drakestapleton/"
+
 text closexml "</urlset>"
 text projpre "  <url><loc>https://interplane.io/drakestapleton/"
 text projsuf "</loc></url>\n"
@@ -12,6 +17,9 @@ global tabout uchar 524288
 global outlens ulong 2
 global tabpos ulong 4
 global named ulong 32768
+global wantbuf uchar 4096
+global wantlen ulong 1
+global gotrow ulong 1
 
 fn appendxml t view uchar * to void
   op = get outlens 0
@@ -36,10 +44,53 @@ fn stmatch p ulong n ulong t view uchar * to bool
   ret true
 end
 
+fn namebyte c uchar to bool
+  if or and ge c 48 le c 57 and ge c 65 le c 90
+    ret true
+  end
+  if and ge c 97 le c 122
+    ret true
+  end
+  ret or eq c 45 or eq c 46 eq c 95
+end
+
+fn staticok start ulong pos ulong to bool
+  a = add start len stloc
+  if lt pos add a len stend
+    exit 13
+  end
+  b = sub pos len stend
+  if not stmatch b pos stend
+    exit 13
+  end
+  segment = true
+  for i ulong sub b a bound 65536
+    c = get xmlbuf add a i
+    if eq c 47
+      if segment
+        exit 13
+      end
+      segment = true
+    else
+      if or not namebyte c and segment eq c 46
+        exit 13
+      end
+      segment = false
+    end
+  end
+  ret not stmatch a b author
+end
+
+note Only accept the native site's canonical line format and literal URL alphabet.
+note Reject unknown markup before staging either file. Strip every author's project
+note entry even when the project disappeared or its visibility changed.
 fn staticmap n ulong to void
-  note Keep the builder's non-project routes. Public project links come from the catalog only.
-  pos = ulong 0
-  op = ulong 0
+  if not stmatch 0 n sthead
+    exit 13
+  end
+  appendxml sthead
+  pos = len sthead
+  op = get outlens 0
   while lt pos n bound 65536
     start = pos
     while lt pos n bound 65536
@@ -52,7 +103,7 @@ fn staticmap n ulong to void
       if ne add start len closexml pos
         exit 13
       end
-      if or eq op 0 gt sub n pos 1
+      if or eq op len sthead gt sub n pos 1
         exit 13
       end
       put outlens 0 op
@@ -61,8 +112,12 @@ fn staticmap n ulong to void
     if ge pos n
       exit 13
     end
+    if not stmatch start pos stloc
+      exit 13
+    end
+    keep = staticok start pos
     pos = add pos 1
-    if not stmatch start pos projpre
+    if keep
       for i ulong sub pos start bound 65536
         put xmlout op get xmlbuf add start i
         op = add op 1
@@ -70,16 +125,6 @@ fn staticmap n ulong to void
     end
   end
   exit 13
-end
-
-fn namebyte c uchar to bool
-  if or and ge c 48 le c 57 and ge c 65 le c 90
-    ret true
-  end
-  if and ge c 97 le c 122
-    ret true
-  end
-  ret or eq c 45 or eq c 46 eq c 95
 end
 
 note Open addressing stores offsets into the original catalog. Compare full names
@@ -114,6 +159,26 @@ fn unique s ulong n ulong to void
     h = rem add h 1 32768
   end
   exit 19
+end
+
+note Push preflight compares name and project id including both tabs. After
+note publication, require the complete row, including branch and revision.
+fn checkrow s ulong e ulong to void
+  n = get wantlen 0
+  if eq n 0
+    ret
+  end
+  if gt n sub e s
+    ret
+  end
+  for i ulong n bound 4096
+    if ne get catbuf add s i get wantbuf i
+      ret
+    end
+  end
+  if or eq n sub e s eq get wantbuf sub n 1 9
+    put gotrow 0 1
+  end
 end
 
 fn project s ulong e ulong to void
@@ -151,6 +216,7 @@ fn project s ulong e ulong to void
       exit 15
     end
   end
+  checkrow s e
   appendxml projpre
   op = get outlens 0
   tp = get outlens 1
@@ -196,6 +262,11 @@ fn catalog n ulong to void
   end
   if eq get outlens 1 0
     exit 16
+  end
+  if ne get wantlen 0 0
+    if eq get gotrow 0 0
+      exit 20
+    end
   end
   appendxml xmlend
 end

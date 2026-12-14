@@ -1,6 +1,6 @@
 note stdin is an isolated catalog. Include a static overlap to check deduplication.
 fn main to int
-  for i ulong len fixture bound 256
+  for i ulong len fixture bound 1024
     put xmlbuf i get fixture i
   end
   staticmap len fixture

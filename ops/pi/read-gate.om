@@ -1,30 +1,69 @@
-note Append to the broker constants and functions through rl_take_token.
-note All timestamps and client ids here are synthetic. No sockets or files.
-fn burst z ulong to bool
-  for i ulong 30 bound 30
-    if not rl_take_token 42 z 1
+note No sockets or files. Slot zero models a client that finishes each read.
+fn sequential ip ulong z ulong cz ulong now long count ulong to bool
+  for j ulong count bound 30
+    if not rl_admit ip z cz now
+      ret false
+    end
+    put g_rl_cli_fd 0 42
+    put g_rl_cli_ip 0 ip
+    put g_rl_cli_cz 0 cz
+    put g_rl_cli_fd 0 -1
+  end
+  ret true
+end
+
+fn burst z ulong cz ulong to bool
+  if not sequential 42 z cz 1 30
+    ret false
+  end
+  if rl_admit 42 z cz 1
+    ret false
+  end
+  if not sequential 41 z cz 1 30
+    ret false
+  end
+  if rl_admit 41 z cz 1
+    ret false
+  end
+  if eq z RL_Z_FORGE_BOT_IP
+    if rl_admit 40 z cz 1
+      ret false
+    end
+    if ne get g_rl_fbot_tok 0 0
       ret false
     end
   end
-  if rl_take_token 42 z 1
+  if not sequential 42 z cz 10000000001 30
     ret false
   end
-  if not rl_take_token 41 z 1
+  if rl_admit 42 z cz 10000000001
     ret false
   end
-  for j ulong 30 bound 30
-    if not rl_take_token 42 z 10000000001
+  if eq z RL_Z_FORGE_BOT_IP
+    note The shared budget refills at four requests per second, unchanged.
+    if not sequential 41 z cz 10000000001 10
+      ret false
+    end
+    if rl_admit 41 z cz 10000000001
+      ret false
+    end
+    if not sequential 41 z cz 15000000001 20
       ret false
     end
   end
-  ret not rl_take_token 42 z 10000000001
+  ret true
 end
 
 fn main to int
-  if not burst RL_Z_FORGE_HUM
+  for i ulong EV_RL_MAX_CLI bound 64
+    put g_rl_cli_fd i -1
+  end
+  put g_rl_fbot_tok 0 RL_READ_GLOBAL
+  put g_rl_fbot_ns 0 1
+  if not burst RL_Z_FORGE_HUM RL_CZ_FORGE_HUM
     ret 21
   end
-  if not burst RL_Z_FORGE_BOT_IP
+  if not burst RL_Z_FORGE_BOT_IP RL_CZ_FORGE_BOT
     ret 22
   end
   if ne rl_zone_cap RL_Z_FORGE_SEARCH 10000
@@ -34,17 +73,22 @@ fn main to int
     ret 24
   end
   for i ulong 2 bound 2
-    if not rl_cz_check 42 RL_CZ_FORGE_BOT
+    if not rl_admit 42 RL_Z_FORGE_BOT_IP RL_CZ_FORGE_BOT 16000000001
       ret 25
     end
+    put g_rl_cli_fd i 42
     put g_rl_cli_ip i 42
     put g_rl_cli_cz i RL_CZ_FORGE_BOT
   end
-  if rl_cz_check 42 RL_CZ_FORGE_BOT
+  if rl_admit 42 RL_Z_FORGE_BOT_IP RL_CZ_FORGE_BOT 16000000001
     ret 26
   end
-  if not rl_cz_check 42 RL_CZ_FORGE_HUM
+  if not rl_admit 42 RL_Z_FORGE_HUM RL_CZ_FORGE_HUM 16000000001
     ret 27
+  end
+  put g_rl_cli_fd 0 -1
+  if not rl_admit 42 RL_Z_FORGE_BOT_IP RL_CZ_FORGE_BOT 16000000001
+    ret 28
   end
   if ne write 1 passread 0 len passread long len passread
     ret 90

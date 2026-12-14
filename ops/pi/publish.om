@@ -83,9 +83,136 @@ fn publish tmp view uchar * dst view uchar * to void
   end
 end
 
+note An expected row arrives on stdin only during a push. No row data is logged.
+fn expect pre bool to void
+  n = ulong 0
+  while lt n 4096 bound 4096
+    k = read 0 wantbuf n sub 4096 n
+    if lt k 0
+      exit 21
+    end
+    if eq k 0
+      break
+    end
+    n = add n ulong k
+  end
+  if or lt n 2 ge n 4096
+    exit 21
+  end
+  n = sub n 1
+  if ne get wantbuf n 10
+    exit 21
+  end
+  tabs = ulong 0
+  start = ulong 0
+  for i ulong n bound 4096
+    c = get wantbuf i
+    if eq c 9
+      if eq i start
+        exit 21
+      end
+      tabs = add tabs 1
+      start = add i 1
+      if eq tabs 2
+        put wantlen 0 start
+      end
+    else
+      if lt c 32
+        exit 21
+      end
+    end
+  end
+  if or ne tabs 4 ne sub n start len visible
+    exit 21
+  end
+  for i ulong 6
+    if ne get wantbuf add start i get visible i
+      exit 21
+    end
+  end
+  if not pre
+    put wantlen 0 n
+  end
+end
+
+fn exact mode view uchar * to bool
+  arg = new uchar 32 0
+  k = argread 1 arg 0 31
+  if ne k long len mode
+    ret false
+  end
+  for i ulong len mode bound 31
+    if ne get arg i get mode i
+      ret false
+    end
+  end
+  ret true
+end
+
+note Compare both published files with a fresh projection. In particular a
+note successful systemd job may have started before the catalog changed.
+fn compare which ulong file view uchar * to void
+  fd = fopen file 0 len file 0 0
+  if lt fd 0
+    exit 22
+  end
+  chunk = new uchar 8192 0
+  pos = ulong 0
+  while le pos get outlens which bound 2097153
+    k = read int fd chunk 0 8192
+    if lt k 0
+      exit 22
+    end
+    if eq k 0
+      break
+    end
+    if gt add pos ulong k get outlens which
+      exit 22
+    end
+    for i ulong ulong k bound 8192
+      if eq which 0
+        if ne get chunk i get xmlout add pos i
+          exit 22
+        end
+      else
+        if ne get chunk i get tabout add pos i
+          exit 22
+        end
+      end
+    end
+    pos = add pos ulong k
+  end
+  if ne fclose int fd 0
+    exit 22
+  end
+  if ne pos get outlens which
+    exit 22
+  end
+end
+
 fn main to int
+  if gt argcnt 2
+    ret 21
+  end
+  pre = false
+  if eq argcnt 2
+    pre = exact optpre
+    if not pre
+      if not exact optdone
+        ret 21
+      end
+    end
+    expect pre
+  end
   staticmap loadmap 0 sitefile
   catalog loadmap 1 projects
+  if eq argcnt 2
+    if not pre
+      compare 0 xmlfile
+      compare 1 tabfile
+    end
+    ret 0
+  end
   stage 0 xmltemp
   stage 1 tabtemp
   publish tabtemp tabfile

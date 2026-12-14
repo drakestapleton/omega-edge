@@ -1,7 +1,34 @@
 --- a/sync-forge-store.sh
 +++ b/sync-forge-store.sh
-@@ -61,3 +61,3 @@
+@@ -35,8 +35,11 @@
+ # Update catalog.row & catalog.tsv (preserving existing 64-hex project ID; skip non-public entries)
+-old_id=$(awk -F'\t' -v name="$n" '$1==name && $5=="public" {print $2; exit}' "$STORE_ROOT/catalog.tsv")
++old_id=$(awk -F'\t' -v name="$n" '$1==name {count++; if($5=="public")id=$2} END {if(count>1)exit 1; if(count==1)print id}' "$STORE_ROOT/catalog.tsv") || exit 1
+ [ -n "$old_id" ] || exit 0
+ row=$(printf '%s\t%s\t%s\t%s\tpublic' "$n" "$old_id" "$head_branch" "$new_sha")
+-printf '%s\n' "$row" > "$STORE_P/catalog.row"
++# Both catalogs must already agree on the public project identity. Registration is separate.
++mapbin=/usr/local/bin/omega-sitemap-gen
++printf '%s\n' "$row" | ssh $SSH_OPTS "$HUB" "cd / && $mapbin --before" || exit 1
++printf '%s\n' "$row" > "$STORE_P/catalog.row" || exit 1
+
+-python3 - "$STORE_ROOT/catalog.tsv" "$n" "$row" << 'PYEOF'
++python3 - "$STORE_ROOT/catalog.tsv" "$n" "$row" << 'PYEOF' || exit 1
+ import os, sys
+@@ -61,3 +64,3 @@
 
 -ssh $SSH_OPTS "$HUB" "python3 - '$HUB_STORE/catalog.tsv' '$n' '$row'" << 'PYEOF'
-+ssh $SSH_OPTS "$HUB" "python3 - '$HUB_STORE/catalog.tsv' '$n' '$row' && sudo -n systemctl start omega-sitemap-gen.service" << 'PYEOF'
++ssh $SSH_OPTS "$HUB" "python3 - '$HUB_STORE/catalog.tsv' '$n' '$row'" << 'PYEOF' || exit 1
  import os, sys
+@@ -72 +75,11 @@
+ PYEOF
++
++# A timer can already be generating the previous revision. Verify the
++# entire projection against the new row and allow one bounded retry.
++for attempt in 1 2; do
++  if printf '%s\n' "$row" | ssh $SSH_OPTS "$HUB" "cd / && sudo -n systemctl start omega-sitemap-gen.service && $mapbin --verify"; then
++    exit 0
++  fi
++done
++echo "Forge catalog publication unconfirmed" >&2
++exit 1
