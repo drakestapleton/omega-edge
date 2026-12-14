@@ -1,0 +1,94 @@
+note The service runs with cwd /. Tests run the same executable in a disposable tree.
+note Only the projection is published. Any missing or incomplete input keeps the previous files.
+fn readmap which ulong fd int to ulong
+  pos = ulong 0
+  limit = ulong 65536
+  if eq which 1
+    limit = 1048576
+  end
+  while lt pos limit bound 1048576
+    n = long 0
+    if eq which 0
+      n = read fd xmlbuf pos sub limit pos
+    else
+      n = read fd catbuf pos sub limit pos
+    end
+    if lt n 0
+      exit 10
+    end
+    if eq n 0
+      ret pos
+    end
+    pos = add pos ulong n
+  end
+  exit 10
+end
+
+fn loadmap which ulong file view uchar * to ulong
+  fd = fopen file 0 len file 0 0
+  if lt fd 0
+    exit 10
+  end
+  n = readmap which int fd
+  if ne fclose int fd 0
+    exit 10
+  end
+  ret n
+end
+
+fn stage which ulong file view uchar * to void
+  note Linux AArch64 O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW. Mode 0644.
+  fd = fopen file 0 len file 131649 420
+  if lt fd 0
+    exit 17
+  end
+  pos = ulong 0
+  total = get outlens which
+  while lt pos total bound 2097152
+    n = long 0
+    if eq which 0
+      n = write int fd xmlout pos sub total pos
+    else
+      n = write int fd tabout pos sub total pos
+    end
+    if le n 0
+      exit 17
+    end
+    pos = add pos ulong n
+  end
+  if ne fclose int fd 0
+    exit 17
+  end
+end
+
+fn publish tmp view uchar * dst view uchar * to void
+  w = new uchar 256 0
+  a = len tmp
+  b = len dst
+  if or gt a 96 gt b 96
+    exit 18
+  end
+  put w 0 2
+  put w 2 uchar a
+  for i ulong a bound 96
+    put w add 4 i get tmp i
+  end
+  p = add 4 a
+  put w p uchar b
+  for i ulong b bound 96
+    put w add add p 2 i get dst i
+  end
+  if ne renames w 0 add add p 2 b 0 0
+    exit 18
+  end
+end
+
+fn main to int
+  staticmap loadmap 0 sitefile
+  catalog loadmap 1 projects
+  stage 0 xmltemp
+  stage 1 tabtemp
+  publish tabtemp tabfile
+  publish xmltemp xmlfile
+  ret 0
+end

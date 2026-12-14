@@ -1,0 +1,26 @@
+note stdin is an isolated catalog. Include a static overlap to check deduplication.
+fn main to int
+  for i ulong len fixture bound 256
+    put xmlbuf i get fixture i
+  end
+  staticmap len fixture
+  pos = ulong 0
+  while lt pos 1048576 bound 1048576
+    n = read 0 catbuf pos sub 1048576 pos
+    if lt n 0
+      ret 10
+    end
+    if eq n 0
+      break
+    end
+    pos = add pos ulong n
+  end
+  catalog pos
+  if ne write 1 xmlout 0 get outlens 0 long get outlens 0
+    ret 11
+  end
+  if ne write 1 tabout 0 get outlens 1 long get outlens 1
+    ret 11
+  end
+  ret 0
+end

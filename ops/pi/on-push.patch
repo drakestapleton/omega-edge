@@ -1,0 +1,7 @@
+--- a/sync-forge-store.sh
++++ b/sync-forge-store.sh
+@@ -61,3 +61,3 @@
+
+-ssh $SSH_OPTS "$HUB" "python3 - '$HUB_STORE/catalog.tsv' '$n' '$row'" << 'PYEOF'
++ssh $SSH_OPTS "$HUB" "python3 - '$HUB_STORE/catalog.tsv' '$n' '$row' && sudo -n systemctl start omega-sitemap-gen.service" << 'PYEOF'
+ import os, sys

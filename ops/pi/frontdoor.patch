@@ -1,0 +1,119 @@
+--- a/om/omega_edge_v3_pi.om
++++ b/om/omega_edge_v3_pi.om
+@@ -8268,4 +8268,8 @@
+ const RL_Z_FORGE_HUM ulong 11
+ const RL_Z_FORGE_SEARCH ulong 12
++note Public source reads have a 30-request burst. Keep separate search and write budgets.
++const RL_READ_BURST ulong 30000
++const RL_READ_NS ulong 333333
++const RL_READ_GLOBAL ulong 30000
+
+ const RL_CZ_NONE ulong 0
+@@ -8343,8 +8347,8 @@
+   end
+   if eq z RL_Z_FORGE_BOT_IP
+-    ret 10000
++    ret RL_READ_BURST
+   end
+   if eq z RL_Z_FORGE_HUM
+-    ret 20000
++    ret RL_READ_BURST
+   end
+   if eq z RL_Z_FORGE_SEARCH
+@@ -8371,5 +8375,5 @@
+   end
+   if eq z RL_Z_FORGE_BOT_IP
+-    ret 500000
++    ret RL_READ_NS
+   end
+   if eq z RL_Z_FORGE_HUM
+@@ -8383,5 +8387,5 @@
+
+ fn rl_can_fbot_glob now long to bool
+-  cap = ulong 16000
++  cap = RL_READ_GLOBAL
+   npm = ulong 250000
+   tok = get g_rl_fbot_tok 0
+@@ -8402,5 +8406,5 @@
+
+ fn rl_take_fbot_glob now long to bool
+-  cap = ulong 16000
++  cap = RL_READ_GLOBAL
+   npm = ulong 250000
+   tok = get g_rl_fbot_tok 0
+@@ -8565,5 +8569,5 @@
+   end
+   put g_rl_active 0 0
+-  put g_rl_fbot_tok 0 16000
++  put g_rl_fbot_tok 0 RL_READ_GLOBAL
+   put g_rl_fbot_ns 0 monons
+   if ne random g_rl_secret 0 8 0 8
+@@ -11737,4 +11741,7 @@
+ text ev_t_r_wdrake "https://www.drakestapleton.com"
+ text ev_t_p_sitemap "/sitemap.xml"
++text ev_t_p_soak "/live-soak.json"
++text ev_t_feed "/var/www/drakestapleton.com/live-soak.json"
++text ev_t_p_playrun "/omega/compile/api"
+ text ev_t_p_search "/search"
+ text ev_t_p_search_s "/search/"
+@@ -12286,4 +12293,13 @@
+ end
+
++note The JSON sandbox on the product page shares the existing playground handler and limits.
++fn ev_playground to void
++  p_oc = ulong 18490
++  if eq get g_ev_pi_sb 0 1
++    p_oc = 19890
++  end
++  ev_route_interplane_proxy p_oc HP_PLAYGROUND 65536 10 0
++end
++
+ fn ev_route_aienos to void
+   u0 = get g_ev_rmeta RM_U0
+@@ -12292,4 +12308,12 @@
+   plen = sub q1 u0
+   mc = get g_ev_rmeta RM_METHOD
++  if ev_req_eq u0 plen ev_t_p_playrun
++    if ne mc 3
++      x = ev_send_small ev_t_405 ev_t_b405 2
++      ret
++    end
++    ev_playground
++    ret
++  end
+   if ev_req_starts u0 plen ev_t_p_aien_api_s
+     ev_route_allen_api add u0 10 sub plen 10
+@@ -12846,5 +12870,5 @@
+       end
+     end
+-    if is_heavy
++    if and is_heavy ne mc 3
+       if not ev_rl_gate RL_Z_FORGE_BOT_IP RL_CZ_FORGE_BOT 0
+         ret
+@@ -12908,9 +12932,5 @@
+   end
+   if ev_req_starts u0 plen ev_t_p_oc_s
+-    p_oc = ulong 18490
+-    if eq get g_ev_pi_sb 0 1
+-      p_oc = 19890
+-    end
+-    ev_route_interplane_proxy p_oc HP_PLAYGROUND 65536 10 0
++    ev_playground
+     ret
+   end
+@@ -12931,4 +12951,15 @@
+   end
+   mc = get g_ev_rmeta RM_METHOD
++  if ev_req_eq u0 plen ev_t_p_soak
++    if and ne mc 1 ne mc 2
++      x = ev_send_small ev_t_405 ev_t_b405 2
++      ret
++    end
++    note Use the publisher's atomic file. A missing feed must never fall through to a static snapshot.
++    if eq ev_serve_exact_file ev_t_feed ev_t_200 SP_IP_STATIC 2 1
++      x = ev_send_small ev_t_404 ev_t_b404 0
++    end
++    ret
++  end
+   if ev_req_eq u0 plen ev_t_p_sitemap
+     smrc = ev_serve_exact_file ev_t_file_sitemap_full ev_t_200 SP_IP_STATIC 0

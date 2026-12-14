@@ -1,0 +1,201 @@
+note SPDX-License-Identifier: Apache-2.0
+note Static sitemap and public catalog share one projection. No project ids, paths or descriptions.
+text closexml "</urlset>"
+text projpre "  <url><loc>https://interplane.io/drakestapleton/"
+text projsuf "</loc></url>\n"
+text xmlend "</urlset>\n"
+text visible "public"
+global xmlbuf uchar 65536
+global catbuf uchar 1048576
+global xmlout uchar 2097152
+global tabout uchar 524288
+global outlens ulong 2
+global tabpos ulong 4
+global named ulong 32768
+
+fn appendxml t view uchar * to void
+  op = get outlens 0
+  if gt add op len t 2097152
+    exit 12
+  end
+  for i ulong len t bound 256
+    put xmlout add op i get t i
+  end
+  put outlens 0 add op len t
+end
+
+fn stmatch p ulong n ulong t view uchar * to bool
+  if gt add p len t n
+    ret false
+  end
+  for i ulong len t bound 256
+    if ne get xmlbuf add p i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn staticmap n ulong to void
+  note Keep the builder's non-project routes. Public project links come from the catalog only.
+  pos = ulong 0
+  op = ulong 0
+  while lt pos n bound 65536
+    start = pos
+    while lt pos n bound 65536
+      if eq get xmlbuf pos 10
+        break
+      end
+      pos = add pos 1
+    end
+    if stmatch start pos closexml
+      if ne add start len closexml pos
+        exit 13
+      end
+      if or eq op 0 gt sub n pos 1
+        exit 13
+      end
+      put outlens 0 op
+      ret
+    end
+    if ge pos n
+      exit 13
+    end
+    pos = add pos 1
+    if not stmatch start pos projpre
+      for i ulong sub pos start bound 65536
+        put xmlout op get xmlbuf add start i
+        op = add op 1
+      end
+    end
+  end
+  exit 13
+end
+
+fn namebyte c uchar to bool
+  if or and ge c 48 le c 57 and ge c 65 le c 90
+    ret true
+  end
+  if and ge c 97 le c 122
+    ret true
+  end
+  ret or eq c 45 or eq c 46 eq c 95
+end
+
+note Open addressing stores offsets into the original catalog. Compare full names
+note on collision. A repeated slug (even with different visibility) stops both writes.
+fn unique s ulong n ulong to void
+  if or eq n 0 gt n 128
+    exit 15
+  end
+  h = ulong 0
+  for i ulong n bound 128
+    h = rem add mul h 131 ulong get catbuf add s i 32768
+  end
+  for i ulong 32768 bound 32768
+    p = get named h
+    if eq p 0
+      put named h add s 1
+      ret
+    end
+    p = sub p 1
+    match = true
+    for j ulong n bound 128
+      if ne get catbuf add p j get catbuf add s j
+        match = false
+        break
+      end
+    end
+    if match
+      if eq get catbuf add p n 9
+        exit 19
+      end
+    end
+    h = rem add h 1 32768
+  end
+  exit 19
+end
+
+fn project s ulong e ulong to void
+  count = ulong 0
+  for i ulong sub e s bound 4096
+    if eq get catbuf add s i 9
+      if eq count 4
+        exit 14
+      end
+      put tabpos count add s i
+      count = add count 1
+    end
+  end
+  if ne count 4
+    exit 14
+  end
+  nl = sub get tabpos 0 s
+  unique s nl
+  v = add get tabpos 3 1
+  if ne sub e v len visible
+    ret
+  end
+  for i ulong 6
+    if ne get catbuf add v i get visible i
+      ret
+    end
+  end
+  rev = add get tabpos 2 1
+  if or eq get catbuf s 46 ne sub get tabpos 3 rev 40
+    exit 15
+  end
+  for i ulong 40
+    c = get catbuf add rev i
+    if not or and ge c 48 le c 57 and ge c 97 le c 102
+      exit 15
+    end
+  end
+  appendxml projpre
+  op = get outlens 0
+  tp = get outlens 1
+  if or gt add op nl 2097152 gt add add tp nl 11 524288
+    exit 12
+  end
+  for i ulong nl bound 128
+    c = get catbuf add s i
+    if not namebyte c
+      exit 15
+    end
+    put xmlout add op i c
+    put tabout add tp i c
+  end
+  put outlens 0 add op nl
+  appendxml projsuf
+  tp = add tp nl
+  put tabout tp 9
+  for i ulong 9
+    put tabout add add tp 1 i get catbuf add rev i
+  end
+  put tabout add tp 10 10
+  put outlens 1 add tp 11
+end
+
+fn catalog n ulong to void
+  pos = ulong 0
+  while lt pos n bound 1048576
+    start = pos
+    while lt pos n bound 4096
+      if eq get catbuf pos 10
+        break
+      end
+      pos = add pos 1
+    end
+    if ge pos n
+      exit 14
+    end
+    if gt pos start
+      project start pos
+    end
+    pos = add pos 1
+  end
+  if eq get outlens 1 0
+    exit 16
+  end
+  appendxml xmlend
+end
