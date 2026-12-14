@@ -173,7 +173,7 @@
    mc = get g_ev_rmeta RM_METHOD
 +  if ev_req_eq u0 plen ev_t_p_ptsv
 +    if and ne mc 1 ne mc 2
-+      x = ev_send_small ev_t_405 ev_t_b405 2
++      x = ev_send_small ev_t_405 ev_t_b405 1
 +      ret
 +    end
 +    if eq ev_serve_exact_file ev_t_f_ptsv ev_t_200 SP_IP_STATIC 1 1
@@ -183,7 +183,7 @@
 +  end
 +  if ev_req_eq u0 plen ev_t_p_soak
 +    if and ne mc 1 ne mc 2
-+      x = ev_send_small ev_t_405 ev_t_b405 2
++      x = ev_send_small ev_t_405 ev_t_b405 1
 +      ret
 +    end
 +    note Use the publisher's atomic file. A missing feed must never fall through to a static snapshot.

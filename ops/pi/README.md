@@ -48,12 +48,12 @@ sha256sum original edge sitemap reads projection om/omega_edge_v3_pi.om sync-for
 
 | File | SHA-256 after |
 | --- | --- |
-| om/omega_edge_v3_pi.om | `83bbf229c14cda4dfb5824b794f968e81be01eb1c4214b786b9c63acb9fe4466` |
-| edge | `ef04ef2ab005de373408734dffcb3f2069b1b3cb0604c5ae34877505a81f922e` |
+| om/omega_edge_v3_pi.om | `c74692a2ae67e75ada8c38cfd500e4c67a56ee3d67af65ad36dfc7cbb5497dca` |
+| edge | `42c91188861b49af9f48d99fd2874de8efa6ac7d3c58fac7e739acc37a510f91` |
 | sitemap | `cd42ca804b7b19abb0b05006506cbabdac52c569155e1d5ff7bfcdd23c5cc6aa` |
 | reads | `29e334da776025a45d63710dcb9869edfc92191b5c686e66be9c5c0e2dccddfd` |
 | projection | `07ddfacf5a801e06bbab7c5918531a6272585db41d354b33cd180662b3c4116a` |
-| sync-forge-store.sh | `bfe0b324c7620426082d15ef3d60832b9df76bbc3091a61e6cc4612d9ddd11bf` |
+| sync-forge-store.sh | `4e09e2e656d3f9f990ed7427297f5c1b17d508a9551ec6113d23c0922491c8a5` |
 
 Run `reads` after checking and making the built programs executable. It uses
 the same admission function as the service with synthetic clients and a
@@ -206,7 +206,32 @@ rc=0
 test "$rc" = 16
 test ! -s "$tab"
 echo 'PASS public projection, push checks, strict sitemap, stale generation and rename recovery'
+cd ..
 ```
+
+## Test the publisher before review
+
+Use the two files from the isolated build. The test creates two disposable
+stores. A local transport double runs both real rsync phases and the row
+update, using local Git, GNU coreutils and flock. The test never calls the
+live service. Run [the review checks](REVIEW-LESSONS.md) after any change.
+
+```sh
+bash "$OPS/test-publisher.sh" "$PWD/sync-forge-store.sh" "$PWD/sitemap"
+for route in ev_t_p_ptsv ev_t_p_soak ev_t_p_playrun; do
+  mode=1
+  if test "$route" = ev_t_p_playrun; then mode=3; fi
+  grep -A2 "if ev_req_eq u0 plen $route$" om/omega_edge_v3_pi.om | grep -q "ev_t_405 ev_t_b405 $mode$"
+done
+```
+
+The worker accepts GET and HEAD for both read routes and POST for the
+compiler. Compare the actual Allow headers on the isolated listener.
+Before deleting a final registration, first mark it private through the
+registration process. Run the generator and check an empty TSV and the
+absence of project URLs in the new sitemap. Only then remove the row.
+A zero-byte input alone signals a possible interrupted write and leaves
+the last checked outputs in place.
 
 ## Publish and verify
 
@@ -214,11 +239,15 @@ Use the existing system service with its working directory at the filesystem
 root. Validate the new XML and the TSV before deploying the browser index.
 Install the verified service before enabling the push hook. The hook
 requires an existing public row on both sides. A registration or visibility
-change uses the existing registration process separately. The hook selects only an eligible default ref. It checks the
-synced ref on both hosts, holds the project lock and catalog lock in the
-same order as ipl and checks identity and visibility again immediately
-before writing on the hub. The transport excludes each active lock and the
-registration row. The hook checks the public row first with `--before`, starts the service after syncing, then
+change uses the existing registration process separately. The hook selects
+only an eligible default ref and checks the synced ref on both hosts.
+Each rsync receiver and the row update take the project and catalog locks
+in that order. The receiver runs the public identity check under those
+locks and holds both until it exits. It excludes the lock and registration
+row. The second transfer compares content because simultaneous pushes
+can produce different refs of the same size and timestamp.
+
+The hook checks the row with `--before`, starts the service after syncing, then
 uses `--verify` to require the exact new row and byte equality of both
 files with a fresh projection. Both checks read a single row on standard
 input. Neither writes files. A job already running against older data may
