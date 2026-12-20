@@ -17,6 +17,8 @@ const RL_Z_ALLEN_VOICE ulong 7
 const RL_Z_AGORA ulong 8
 const RL_Z_FORGE_POST ulong 9
 const RL_Z_FORGE_HEX ulong 10
+const RL_Z_FORGE_BOT_IP ulong 11
+const RL_Z_FORGE_HUM ulong 12
 
 const RL_CZ_NONE ulong 0
 const RL_CZ_ALLEN ulong 1
@@ -24,11 +26,15 @@ const RL_CZ_NOW ulong 2
 const RL_CZ_FORGE_DL ulong 3
 const RL_CZ_FORGE_GIT ulong 4
 const RL_CZ_FORGE_HEX ulong 5
+const RL_CZ_FORGE_BOT ulong 6
+const RL_CZ_FORGE_HUM ulong 7
 
 global g_rl_secret uchar 8
 global g_rl_port ulong 2
 global g_rl_lfd int 2
 global g_rl_active ulong 2
+global g_rl_fbot_tok ulong 2
+global g_rl_fbot_ns long 2
 global g_rl_pfd uchar 640
 global g_rl_pfd_slot ulong 80
 
@@ -91,6 +97,12 @@ fn rl_zone_cap z ulong to ulong
   if eq z RL_Z_FORGE_HEX
     ret 3000
   end
+  if eq z RL_Z_FORGE_BOT_IP
+    ret 1000
+  end
+  if eq z RL_Z_FORGE_HUM
+    ret 20000
+  end
   ret 21000
 end
 
@@ -113,7 +125,38 @@ fn rl_zone_ns_per_milli z ulong to ulong
   if eq z RL_Z_FORGE_HEX
     ret 1000000
   end
+  if eq z RL_Z_FORGE_BOT_IP
+    ret 4000000
+  end
+  if eq z RL_Z_FORGE_HUM
+    ret 100000
+  end
   ret 1000000
+end
+
+fn rl_take_fbot_glob now long to bool
+  cap = ulong 1000
+  npm = ulong 2000000
+  tok = get g_rl_fbot_tok 0
+  last = get g_rl_fbot_ns 0
+  if gt now last
+    dt = ulong sub now last
+    addt = div dt npm
+    if gt addt 0
+      ntok = add tok addt
+      if gt ntok cap
+        ntok = cap
+      end
+      tok = ntok
+      put g_rl_fbot_ns 0 add last long mul addt npm
+    end
+  end
+  if lt tok 1000
+    put g_rl_fbot_tok 0 tok
+    ret false
+  end
+  put g_rl_fbot_tok 0 sub tok 1000
+  ret true
 end
 
 fn rl_cz_check ip ulong cz ulong to bool
@@ -122,9 +165,14 @@ fn rl_cz_check ip ulong cz ulong to bool
   end
   pip = ulong 0
   ptot = ulong 0
+  phum = ulong 0
   for i ulong EV_RL_MAX_CLI bound 64
     if ge get g_rl_cli_fd i 0
-      if eq get g_rl_cli_cz i cz
+      icz = get g_rl_cli_cz i
+      if eq icz RL_CZ_FORGE_HUM
+        phum = add phum 1
+      end
+      if eq icz cz
         ptot = add ptot 1
         if eq get g_rl_cli_ip i ip
           pip = add pip 1
@@ -146,6 +194,12 @@ fn rl_cz_check ip ulong cz ulong to bool
   end
   if eq cz RL_CZ_FORGE_HEX
     ret lt ptot 2
+  end
+  if eq cz RL_CZ_FORGE_BOT
+    ret and lt ptot 1 eq phum 0
+  end
+  if eq cz RL_CZ_FORGE_HUM
+    ret and lt pip 6 lt ptot 12
   end
   ret true
 end
@@ -249,6 +303,8 @@ fn rl_init_broker to long
     put g_rl_bkt_ns i 0
   end
   put g_rl_active 0 0
+  put g_rl_fbot_tok 0 1000
+  put g_rl_fbot_ns 0 monons
   if ne random g_rl_secret 0 8 0 8
     ret -1
   end
@@ -270,7 +326,7 @@ fn rl_init_broker to long
     x = fclose int fd
     ret r
   end
-  r = listen int fd 64
+  r = listen int fd 256
   if ne r 0
     x = fclose int fd
     ret r
@@ -412,8 +468,18 @@ fn rl_handle_cli_event s ulong rev ulong now long to void
   if not rl_cz_check ip cz
     allow = 0
   else
-    if not rl_take_token ip z now
-      allow = 0
+    if eq z RL_Z_FORGE_BOT_IP
+      if not rl_take_token ip z now
+        allow = 0
+      else
+        if not rl_take_fbot_glob now
+          allow = 0
+        end
+      end
+    else
+      if not rl_take_token ip z now
+        allow = 0
+      end
     end
   end
   rep = new uchar 8 0
@@ -424,6 +490,7 @@ fn rl_handle_cli_event s ulong rev ulong now long to void
     put g_rl_cli_ip s ip
     put g_rl_cli_cz s cz
     put g_rl_cli_st s 2
+    put g_rl_cli_t0 s now
   else
     rl_close_cli s
   end
@@ -446,9 +513,19 @@ end
 fn rl_sweep_stale now long to void
   for i ulong EV_RL_MAX_CLI bound 64
     if ge get g_rl_cli_fd i 0
-      if eq get g_rl_cli_st i 1
+      st = get g_rl_cli_st i
+      if eq st 1
         if gt sub now get g_rl_cli_t0 i 2000000000
           rl_close_cli i
+        end
+      else
+        if eq st 2
+          icz = get g_rl_cli_cz i
+          if or eq icz RL_CZ_FORGE_BOT eq icz RL_CZ_FORGE_HUM
+            if gt sub now get g_rl_cli_t0 i 75000000000
+              rl_close_cli i
+            end
+          end
         end
       end
     end
@@ -460,6 +537,8 @@ fn ev_rl_connect to long
   if lt fd 0
     ret -1
   end
+  put g_rl_one 0 1
+  x = sockopt int fd 6 1 g_rl_one 0 4
   for i ulong 16
     put g_rl_sa i 0
   end

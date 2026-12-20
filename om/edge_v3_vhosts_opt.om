@@ -5,6 +5,7 @@ const MODE_AIENOS ulong 1
 const MODE_APEX ulong 2
 const MODE_INTERPLANE ulong 3
 const MODE_HOPBOT ulong 4
+const MODE_DRAKE ulong 5
 
 global g_ev_croot uchar 256
 global g_ev_croot_len ulong 2
@@ -16,6 +17,7 @@ text ev_t_m_aienos "aienos"
 text ev_t_m_apex "apex"
 text ev_t_m_ip "interplane"
 text ev_t_m_hopbot "hopbot"
+text ev_t_m_drake "drake"
 text ev_t_arg_proxy "--proxy"
 text ev_t_arg_noproxy "--no-proxy"
 text ev_t_arg_forgep "--forge-port"
@@ -98,6 +100,12 @@ text ev_t_r_ip_pre "https://interplane.io/"
 text ev_t_r_hop_pre "https://hopbot.org"
 text ev_t_r_hop_ip "https://interplane.io/drakestapleton/hop"
 text ev_t_h_whop "www.hopbot.org"
+text ev_t_r_wdrake "https://www.drakestapleton.com"
+text ev_t_h_drake "drakestapleton.com"
+text ev_t_h_wdrake "www.drakestapleton.com"
+text ev_t_p_d404 "/404.html"
+text ev_t_421 "HTTP/1.1 421 Misdirected Request"
+text ev_t_b421 "421 Misdirected Request\n"
 
 text ev_t_p_oc "/omega/compile"
 text ev_t_p_oc_s "/omega/compile/"
@@ -122,9 +130,41 @@ text ev_t_p_patches_s "/patches/"
 text ev_t_p_issues_s "/issues/"
 text ev_t_p_patches_new "/patches/new"
 
-text ev_t_usage "usage: omega-edge-v3 <aienos|apex|interplane|hopbot> <port> <cert.pem> <key.pem> [--proxy|--no-proxy]\n"
+text ev_t_fp_blob "/blob/"
+text ev_t_fp_tree "/tree/"
+text ev_t_fp_raw "/raw/"
+text ev_t_fp_blame "/blame/"
+text ev_t_fp_commits "/commits/"
+text ev_t_fp_commit "/commit/"
+text ev_t_fp_dotpatch ".patch"
+text ev_t_fp_dotdiff ".diff"
+
+text ev_t_ua_bot "bot"
+text ev_t_ua_crawl "crawl"
+text ev_t_ua_spider "spider"
+text ev_t_ua_slurp "slurp"
+text ev_t_ua_gother "googleother"
+text ev_t_ua_meta "meta-external"
+text ev_t_ua_semrush "semrush"
+text ev_t_ua_ahrefs "ahrefs"
+text ev_t_ua_mj12 "mj12"
+text ev_t_ua_yandex "yandex"
+text ev_t_ua_baidu "baidu"
+text ev_t_ua_scrapy "scrapy"
+text ev_t_ua_pyreq "python-requests"
+text ev_t_ua_gohttp "go-http-client"
+text ev_t_ua_fbhit "facebookexternalhit"
+text ev_t_ua_anth "anthropic-ai"
+text ev_t_ua_bark "barkrowler"
+
+text ev_t_usage "usage: omega-edge-v3 <aienos|apex|interplane|hopbot|drake> <port> <cert.pem> <key.pem> [docroot] [--proxy|--no-proxy]\n       drake requires docroot; unknown, empty, repeated-docroot and out-of-range arguments are refused\n"
+text ev_t_err_root "omega-edge-v3: docroot must be the absolute path (at most 255 bytes) of a readable, searchable directory\n"
 text ev_t_err_cert "omega-edge-v3: failed to load cert/key PEM\n"
+text ev_t_err_pair "omega-edge-v3: refusing to start: the first certificate does not carry the P-256 public key of the private key\n"
 text ev_t_err_bind "omega-edge-v3: bind/listen failed\n"
+text ev_t_err_fork "omega-edge-v3: could not start every worker, stopped\n"
+text ev_t_lost "omega-edge-v3: a worker ended unexpectedly and is not replaced\n"
+text ev_t_lost_all "omega-edge-v3: no worker left, stopping\n"
 text ev_t_listen "omega-edge-v3: listening TLS 1.3 mode="
 text ev_t_listen_p " on 127.0.0.1:"
 
@@ -243,7 +283,7 @@ fn ev_rl_gate z ulong cz ulong allen_429 ulong to bool
       x = ev_send_429_allen
     else
       put g_ev_rmeta RM_KEEP 0
-      x = ev_send_small ev_t_429 ev_t_b429 0
+      x = ev_send_429_retry10
     end
     ret false
   end
@@ -259,10 +299,10 @@ fn ev_rl_gate z ulong cz ulong allen_429 ulong to bool
 end
 
 fn ev_px_cfg_allen rtmo ulong maxb ulong to void
-  put g_ev_px PX_IP0 100
-  put g_ev_px PX_IP1 64
+  put g_ev_px PX_IP0 127
+  put g_ev_px PX_IP1 0
   put g_ev_px PX_IP2 0
-  put g_ev_px PX_IP3 2
+  put g_ev_px PX_IP3 1
   put g_ev_px PX_PORT 18110
   put g_ev_px PX_H11 1
   put g_ev_px PX_BUFFERED 0
@@ -485,10 +525,10 @@ fn ev_route_agora_api sub0 ulong subl ulong to void
     ret
   end
   ev_set_up_uri_direct
-  put g_ev_px PX_IP0 100
-  put g_ev_px PX_IP1 64
+  put g_ev_px PX_IP0 127
+  put g_ev_px PX_IP1 0
   put g_ev_px PX_IP2 0
-  put g_ev_px PX_IP3 2
+  put g_ev_px PX_IP3 1
   put g_ev_px PX_PORT 18132
   put g_ev_px PX_H11 1
   put g_ev_px PX_BUFFERED 0
@@ -872,13 +912,139 @@ fn ev_ip_l1057_long_seg u0 ulong q1 ulong to bool
   ret false
 end
 
+fn ev_is_hex40_seg pos ulong q1 ulong to bool
+  if gt add pos 40 q1
+    ret false
+  end
+  if lt add pos 40 q1
+    nc = get g_ev_req add pos 40
+    if and ne nc 47 ne nc 46
+      ret false
+    end
+  end
+  for k ulong 40
+    if not ev_is_hex_lower get g_ev_req add pos k
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_forge_is_heavy_path u0 ulong q1 ulong to bool
+  plen = sub q1 u0
+  if ge plen 6
+    if ev_req_ieq sub q1 6 6 ev_t_fp_dotpatch
+      ret true
+    end
+  end
+  if ge plen 5
+    if ev_req_ieq sub q1 5 5 ev_t_fp_dotdiff
+      ret true
+    end
+  end
+  i = u0
+  while lt i q1 bound 768
+    if eq get g_ev_req i 47
+      remb = sub q1 i
+      if ev_req_istarts i remb ev_t_fp_blame
+        ret true
+      end
+      if ev_req_istarts i remb ev_t_fp_commits
+        ret true
+      end
+      if ev_req_istarts i remb ev_t_fp_blob
+        if ev_is_hex40_seg add i 6 q1
+          ret true
+        end
+      end
+      if ev_req_istarts i remb ev_t_fp_tree
+        if ev_is_hex40_seg add i 6 q1
+          ret true
+        end
+      end
+      if ev_req_istarts i remb ev_t_fp_raw
+        if ev_is_hex40_seg add i 5 q1
+          ret true
+        end
+      end
+      if ev_req_istarts i remb ev_t_fp_commit
+        if ev_is_hex40_seg add i 8 q1
+          ret true
+        end
+      end
+    end
+    i = add i 1
+  end
+  ret false
+end
+
+fn ev_is_bot_ua to bool
+  ual = get g_ev_rmeta RM_UAL
+  if eq ual 0
+    ret false
+  end
+  ua0 = get g_ev_rmeta RM_UA0
+  if ev_req_contains_ci ua0 ual ev_t_ua_bot
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_crawl
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_spider
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_slurp
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_gother
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_meta
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_semrush
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_ahrefs
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_mj12
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_yandex
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_baidu
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_scrapy
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_pyreq
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_gohttp
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_fbhit
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_anth
+    ret true
+  end
+  if ev_req_contains_ci ua0 ual ev_t_ua_bark
+    ret true
+  end
+  ret false
+end
+
 fn ev_route_interplane_proxy port ulong hpol ulong maxb ulong rtmo ulong buf_mode ulong to void
   mc = get g_ev_rmeta RM_METHOD
   if and ne mc 1 and ne mc 2 ne mc 3
     x = ev_send_small ev_t_405 ev_t_b405 2
     ret
   end
-  if eq mc 3
+  if and ne hpol HP_FORGED eq mc 3
     if not ev_rl_gate RL_Z_FORGE_POST RL_CZ_NONE 0
       ret
     end
@@ -1082,6 +1248,29 @@ fn ev_route_interplane to void
   if eq frt 0
     frt = 60
   end
+  if and ne mc 1 and ne mc 2 ne mc 3
+    x = ev_send_small ev_t_405 ev_t_b405 2
+    ret
+  end
+  is_heavy = ev_forge_is_heavy_path u0 q1
+  if not is_heavy
+    is_heavy = ev_is_bot_ua
+  end
+  if is_heavy
+    if not ev_rl_gate RL_Z_FORGE_BOT_IP RL_CZ_FORGE_BOT 0
+      ret
+    end
+  else
+    if eq mc 3
+      if not ev_rl_gate RL_Z_FORGE_POST RL_CZ_FORGE_HUM 0
+        ret
+      end
+    else
+      if not ev_rl_gate RL_Z_FORGE_HUM RL_CZ_FORGE_HUM 0
+        ret
+      end
+    end
+  end
   ev_route_interplane_proxy fp HP_FORGED maxb frt 1
 end
 
@@ -1108,3 +1297,47 @@ fn ev_route_hopbot to void
   end
 end
 
+note ---- Route: drakestapleton.com (MODE_DRAKE) ----
+note Static only. The docroot is always the command-line one: ev_load_cli_args refuses this mode without it.
+
+fn ev_send_drake_404 to void
+  loc = new uchar 272 0
+  cl = get g_ev_croot_len 0
+  for i ulong cl bound 256
+    put loc i get g_ev_croot i
+  end
+  for j ulong len ev_t_p_d404 bound 16
+    put loc add cl j get ev_t_p_d404 j
+  end
+  if ne ev_serve_exact_file part loc 0 add cl len ev_t_p_d404 ev_t_404 SP_DRAKE 3 0
+    x = ev_send_small ev_t_404 ev_t_b404 0
+  end
+end
+
+fn ev_route_drake to void
+  h0 = get g_ev_rmeta RM_HOST0
+  hnp = get g_ev_rmeta RM_HOST_NP
+  u0 = get g_ev_rmeta RM_U0
+  q1 = get g_ev_rmeta RM_Q1
+  if ev_req_ieq h0 hnp ev_t_h_drake
+    u1 = get g_ev_rmeta RM_U1
+    x = ev_send_redir_prefix 301 ev_t_r_wdrake u0 u1 SP_DRAKE
+    ret
+  end
+  if not ev_req_ieq h0 hnp ev_t_h_wdrake
+    x = ev_send_small ev_t_421 ev_t_b421 0
+    ret
+  end
+  mc = get g_ev_rmeta RM_METHOD
+  if and ne mc 1 ne mc 2
+    x = ev_send_small ev_t_405 ev_t_b405 1
+    ret
+  end
+  if eq get g_ev_croot_len 0 0
+    x = ev_send_small ev_t_404 ev_t_b404 0
+    ret
+  end
+  if eq ev_serve_vhost_static ev_t_p_d404 u0 q1 SP_DRAKE 0 1
+    ev_send_drake_404
+  end
+end

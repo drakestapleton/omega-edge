@@ -61,8 +61,11 @@ const SP_HIVE_JSON ulong 5
 const SP_HIVE_BOARD ulong 6
 const SP_AIENOS_PLAIN ulong 7
 const SP_GIT_DUMB ulong 8
+const SP_DRAKE ulong 9
 
 global g_ev_mode ulong 2
+note 1: small status pages send HSTS without includeSubDomains (drakestapleton.com)
+global g_ev_hsts_host ulong 2
 global g_ev_use_proxy ulong 2
 global g_ev_pip_u32 ulong 2
 global g_ev_pip_str uchar 24
@@ -163,6 +166,7 @@ text ev_t_csp_strands "Content-Security-Policy: default-src 'self'; script-src '
 text ev_t_csp_playground "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 text ev_t_csp_forged "Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 text ev_t_csp_hopbot "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+text ev_t_csp_drake "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 text ev_t_csp_nowoff "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
 
 text ev_t_ct_html "Content-Type: text/html; charset=utf-8"
@@ -187,6 +191,7 @@ text ev_t_cl "Content-Length: "
 text ev_t_conn_cl "Connection: close"
 text ev_t_loc "Location: "
 text ev_t_retry2 "Retry-After: 2"
+text ev_t_retry10 "Retry-After: 10"
 text ev_t_retry20 "Retry-After: 20"
 text ev_t_allow_gh "Allow: GET, HEAD"
 text ev_t_allow_ghp "Allow: GET, HEAD, POST"
@@ -679,6 +684,13 @@ fn ev_hb_sec_policy p0 ulong pol ulong to ulong
     p = ev_hb_ln p ev_t_xfo_deny
     ret ev_hb_ln p ev_t_csp_hopbot
   end
+  if eq pol SP_DRAKE
+    p = ev_hb_ln p ev_t_hsts_plain
+    p = ev_hb_ln p ev_t_nosniff
+    p = ev_hb_ln p ev_t_ref_none
+    p = ev_hb_ln p ev_t_xfo_deny
+    ret ev_hb_ln p ev_t_csp_drake
+  end
   if eq pol SP_HIVE_JSON
     p = ev_hb_ln p ev_t_cc_nostore0
     p = ev_hb_ln p ev_t_nosniff
@@ -891,7 +903,11 @@ fn ev_send_small st view uchar * body view uchar * allow_mode ulong to ulong
     end
   end
   p = ev_hb_ln p ev_t_srv
-  p = ev_hb_ln p ev_t_hsts_sub
+  if eq get g_ev_hsts_host 0 1
+    p = ev_hb_ln p ev_t_hsts_plain
+  else
+    p = ev_hb_ln p ev_t_hsts_sub
+  end
   p = ev_hb_ln p ev_t_nosniff
   p = ev_hb_ln p ev_t_ref_none
   p = ev_hb_ln p ev_t_csp_none
@@ -938,6 +954,34 @@ fn ev_send_429_allen to ulong
     ret 0
   end
   ret ts_app_write ev_t_b429_json
+end
+
+fn ev_send_429_retry10 to ulong
+  keep = ulong 0
+  p = ev_hb_ln 0 ev_t_429
+  p = ev_hb_ln p ev_t_srv
+  p = ev_hb_ln p ev_t_retry10
+  p = ev_hb_ln p ev_t_cc_nostore
+  p = ev_hb_ln p ev_t_nosniff
+  p = ev_hb_ln p ev_t_hsts_sub
+  p = ev_hb_ln p ev_t_ref_none
+  p = ev_hb_ln p ev_t_csp_none
+  p = ev_hb_ln p ev_t_ct_txt
+  p = ev_hb_txt p ev_t_cl
+  p = ev_hb_u64 p len ev_t_b429
+  p = ev_hb_crlf p
+  p = ev_hb_conn_hdr p keep
+  p = ev_hb_crlf p
+  if eq get g_ev_async_mode 0 1
+    ret ev_plan_small p ev_t_b429 keep
+  end
+  if ne ev_send_hdr p 0
+    ret 1
+  end
+  if eq get g_ev_rmeta RM_METHOD 2
+    ret 0
+  end
+  ret ts_app_write ev_t_b429
 end
 
 fn ev_send_redir_txt st view uchar * loc view uchar * pol ulong to ulong
@@ -2022,7 +2066,12 @@ fn ev_handle_dir_hit root view uchar * u0 ulong q1 ulong pol ulong to ulong
     ret 2
   end
   if eq ir 1
-    x = ev_send_redir_prefix 301 part ev_t_idx 0 0 u0 q1 or pol 256
+    note Browsers read a Location that starts with two slashes as another host: send exactly one.
+    s0 = u0
+    while and lt add s0 1 q1 eq get g_ev_req add s0 1 47 bound 768
+      s0 = add s0 1
+    end
+    x = ev_send_redir_prefix 301 part ev_t_idx 0 0 s0 q1 or pol 256
     ret 0
   end
   ret 1

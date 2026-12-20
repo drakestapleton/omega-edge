@@ -38,6 +38,7 @@ text ts_t_feat "Features"
 global g_ts_dl long 2
 global g_ts_iotmo long 2
 global g_ts_priv uchar 32
+global g_ts_pub uchar 65
 global g_ts_certs uchar 32768
 global g_ts_coff ulong 4
 global g_ts_clen ulong 4
@@ -68,7 +69,8 @@ global g_ts_prelen ulong 2
 
 text ts_t_pem_c0 "-----BEGIN CERTIFICATE-----"
 text ts_t_pem_c1 "-----END CERTIFICATE-----"
-text ts_t_pem_k0 "-----BEGIN "
+text ts_t_pem_sec1 "-----BEGIN EC PRIVATE KEY-----"
+text ts_t_pem_p8 "-----BEGIN PRIVATE KEY-----"
 text ts_t_pem_k1 "-----END "
 text ts_t_tls13 "tls13 "
 text ts_t_lab_der "derived"
@@ -87,6 +89,8 @@ text ts_t_sni_ip "interplane.io"
 text ts_t_sni_wip "www.interplane.io"
 text ts_t_sni_hop "hopbot.org"
 text ts_t_sni_whop "www.hopbot.org"
+text ts_t_sni_drake "drakestapleton.com"
+text ts_t_sni_wdrake "www.drakestapleton.com"
 text ts_t_sni_loc "localhost"
 
 note ---- PEM Base64 & ASN.1 DER ECDSA P-256 key/cert loaders ----
@@ -476,37 +480,155 @@ fn ts_key_from_der der view uchar * udl ulong to ulong
     put g_ts_priv i get d32 i
     put d32 i 0
   end
+  for i ulong 65
+    put g_ts_pub i get pub i
+  end
   ret 0
 end
 
-fn ts_load_pem_key path view uchar * to ulong
-  pem = new uchar 4096 0
-  der = new uchar 2048 0
+note Offset just past the BEGIN line of the one SEC1 or PKCS#8 private key in pem[0..n), or 0 when there is
+note none or more than one. Other blocks (EC PARAMETERS, certificates) are skipped; ENCRYPTED never matches.
+fn ts_pem_key_body pem view uchar * n ulong to ulong
+  p = ts_find_pat pem 0 n ts_t_pem_sec1
+  q = ts_find_pat pem 0 n ts_t_pem_p8
+  if and ge p 0 ge q 0
+    ret 0
+  end
+  if lt p 0
+    p = q
+  end
+  if lt p 0
+    ret 0
+  end
+  bs = ts_skip_line pem ulong p n
+  if or ge ts_find_pat pem bs n ts_t_pem_sec1 0 ge ts_find_pat pem bs n ts_t_pem_p8 0
+    ret 0
+  end
+  ret bs
+end
+
+note Leaves key bytes in pem and der on every path: ts_load_pem_key is the only caller and wipes both.
+fn ts_key_from_pem path view uchar * pem edit uchar * der edit uchar * to ulong
   n = ts_read_file path pem
-  if le n 0
+  if or le n 0 ge n long len pem
     ret 1
   end
-  b0 = ts_find_pat pem 0 ulong n ts_t_pem_k0
-  if lt b0 0
+  bs = ts_pem_key_body pem ulong n
+  if eq bs 0
     ret 2
   end
-  bs = ts_skip_line pem ulong b0 ulong n
   e0 = ts_find_pat pem bs ulong n ts_t_pem_k1
   if lt e0 0
     ret 3
   end
   dl = ts_b64_dec pem bs ulong e0 der
-  for i ulong 4096
-    put pem i 0
-  end
   if le dl 0
     ret 4
   end
-  rc = ts_key_from_der der ulong dl
+  ret ts_key_from_der der ulong dl
+end
+
+fn ts_load_pem_key path view uchar * to ulong
+  pem = new uchar 4096 0
+  der = new uchar 2048 0
+  rc = ts_key_from_pem path pem der
+  for i ulong 4096
+    put pem i 0
+  end
   for i ulong 2048
     put der i 0
   end
+  z = scrub 16384
   ret rc
+end
+
+fn ts_wipe_key to void
+  for i ulong 32
+    put g_ts_priv i 0
+  end
+end
+
+note ---- certificate and private key pairing (startup, public data only) ----
+note The leaf (first PEM certificate) must carry exactly the P-256 public key derived from the loaded
+note private key. SPKI for P-256 is a fixed 91-byte DER value (RFC 5480): the 27 bytes below, then X, Y.
+
+const TS_SPKI_W0 ulong 0x3059301306072a86
+const TS_SPKI_W1 ulong 0x48ce3d020106082a
+const TS_SPKI_W2 ulong 0x8648ce3d03010703
+const TS_SPKI_W3 ulong 0x420004
+
+fn ts_be_bytes buf view uchar * p ulong n ulong to ulong
+  v = ulong 0
+  for i ulong n bound 8
+    v = or shl v 8 ulong get buf add p i
+  end
+  ret v
+end
+
+note offset just past the TLV with this tag at p, or 0 (p = 0 is an earlier failure)
+fn ts_der_next buf view uchar * p ulong endp ulong tag uchar to ulong
+  tv = new ulong 2 0
+  if eq p 0
+    ret 0
+  end
+  if eq ts_der_tlv buf p endp tag tv 0
+    ret 0
+  end
+  ret add get tv 0 get tv 1
+end
+
+note offset of subjectPublicKeyInfo in the DER certificate der[0..n), or 0 (RFC 5280 section 4.1)
+fn ts_cert_spki der view uchar * n ulong to ulong
+  tv = new ulong 2 0
+  if eq ts_der_tlv der 0 n 48 tv 0
+    ret 0
+  end
+  if ne add get tv 0 get tv 1 n
+    ret 0
+  end
+  if eq ts_der_tlv der get tv 0 n 48 tv 0
+    ret 0
+  end
+  p = get tv 0
+  te = add p get tv 1
+  v = ts_der_next der p te 160
+  if ne v 0
+    p = v
+  end
+  p = ts_der_next der p te 2
+  for i ulong 4
+    p = ts_der_next der p te 48
+  end
+  if or eq p 0 gt add p 91 te
+    ret 0
+  end
+  ret p
+end
+
+fn ts_leaf_matches_key to bool
+  der = new uchar 8192 0
+  n = get g_ts_clen 0
+  if or eq n 0 gt n 8192
+    ret false
+  end
+  for i ulong n bound 8192
+    put der i get g_ts_certs add get g_ts_coff 0 i
+  end
+  p = ts_cert_spki part der 0 n n
+  if eq p 0
+    ret false
+  end
+  bad = xor ts_be_bytes der p 8 TS_SPKI_W0
+  bad = or bad xor ts_be_bytes der add p 8 8 TS_SPKI_W1
+  bad = or bad xor ts_be_bytes der add p 16 8 TS_SPKI_W2
+  bad = or bad xor ts_be_bytes der add p 24 3 TS_SPKI_W3
+  if ne get g_ts_pub 0 4
+    ret false
+  end
+  for i ulong 64
+    bad = or bad ulong xor get der add add p 27 i get g_ts_pub add i 1
+  end
+  ret eq bad 0
 end
 
 note ---- low-level socket I/O with deadline ----
@@ -1003,6 +1125,11 @@ fn ts_sni_allowed to bool
   end
   if or eq vm 0 eq vm 4
     if or ts_sni_eq ts_t_sni_hop ts_sni_eq ts_t_sni_whop
+      ret true
+    end
+  end
+  if or eq vm 0 eq vm 5
+    if or ts_sni_eq ts_t_sni_drake ts_sni_eq ts_t_sni_wdrake
       ret true
     end
   end
