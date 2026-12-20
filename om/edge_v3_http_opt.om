@@ -122,6 +122,11 @@ global g_sc_path uchar 32768
 global g_sc_pos ulong 2
 global g_sc_next ulong 2
 
+text ev_ext_bib ".bib"
+text ev_ext_cff ".cff"
+text ev_ext_swift ".swift"
+text ev_ext_sums_s "/sha256sums"
+text ev_ext_sums "sha256sums"
 text ev_t_conn_ka "Connection: keep-alive"
 text ev_t_ka_hdr "Keep-Alive: timeout=15, max=10000"
 text ev_t_v_close "close"
@@ -1105,6 +1110,50 @@ fn ev_hex_eq_ci c uchar target uchar to bool
   ret eq ev_lower c target
 end
 
+text ev_t_wk_agora "/.well-known/agora"
+text ev_t_wk_sec "/.well-known/security.txt"
+text ev_t_ip_dotgh "/drakestapleton/.github"
+text ev_t_ip_dotgh_s "/drakestapleton/.github/"
+text ev_t_rel_wk_agora ".well-known/agora"
+text ev_t_rel_wk_sec ".well-known/security.txt"
+
+fn ev_dot_allowed_at u0 ulong q1 ulong i ulong to bool
+  plen = sub q1 u0
+  m = get g_ev_mode 0
+  if and eq m 1 eq i add u0 1
+    if or ev_req_eq u0 plen ev_t_wk_agora ev_req_eq u0 plen ev_t_wk_sec
+      ret true
+    end
+  end
+  if and eq m 3 eq i add u0 16
+    if or ev_req_eq u0 plen ev_t_ip_dotgh ev_req_starts u0 plen ev_t_ip_dotgh_s
+      ret true
+    end
+  end
+  ret false
+end
+
+fn ev_rel_eq rlen ulong t view uchar * to bool
+  if ne rlen len t
+    ret false
+  end
+  for i ulong rlen bound 64
+    if ne get g_ev_rel i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_rel_dot_allowed depth ulong rlen ulong to bool
+  if and eq get g_ev_mode 0 1 eq depth 1
+    if or ev_rel_eq rlen ev_t_rel_wk_agora ev_rel_eq rlen ev_t_rel_wk_sec
+      ret true
+    end
+  end
+  ret false
+end
+
 fn ev_check_path_safe u0 ulong q1 ulong to ulong
   plen = sub q1 u0
   if or eq plen 0 gt plen 768
@@ -1127,7 +1176,9 @@ fn ev_check_path_safe u0 ulong q1 ulong to ulong
       end
       if gt i u0
         if eq get g_ev_req sub i 1 47
-          ret 403
+          if not ev_dot_allowed_at u0 q1 i
+            ret 403
+          end
         end
       end
     end
@@ -1533,6 +1584,7 @@ fn ev_pends plen ulong t view uchar * to bool
 end
 
 
+
 fn ev_put_mime p ulong plen ulong to ulong
   if ev_pends plen ev_ext_html
     ret ev_hb_ln p ev_t_ct_html
@@ -1601,6 +1653,21 @@ fn ev_put_mime p ulong plen ulong to ulong
     ret ev_hb_ln p ev_t_ct_txt
   end
   if ev_pends plen ev_ext_sha
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_bib
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_cff
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_swift
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if ev_pends plen ev_ext_sums_s
+    ret ev_hb_ln p ev_t_ct_txt
+  end
+  if and eq plen 10 ev_pends plen ev_ext_sums
     ret ev_hb_ln p ev_t_ct_txt
   end
   ret ev_hb_ln p ev_t_ct_bin
@@ -1966,7 +2033,9 @@ fn ev_walk_rel_nofollow rlen ulong to long
       ret -40
     end
     if eq get g_ev_rel pos 46
-      ret -40
+      if not ev_rel_dot_allowed depth rlen
+        ret -40
+      end
     end
     if lt sl rlen
       st = ev_open_rel_comp pos slen 1
