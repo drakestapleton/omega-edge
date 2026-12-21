@@ -1185,9 +1185,11 @@ fn rt_vps_accept_fwd fi ulong now ulong to void
       pl_close int cfd
       continue
     end
-    if and gt get rt_ctx_len 0 0 ge get rt_fwd_act fi 8
-      pl_close int cfd
-      continue
+    if gt get rt_fwd_cnt 0 1
+      if and gt get rt_ctx_len 0 0 ge get rt_fwd_act fi 8
+        pl_close int cfd
+        continue
+      end
     end
     sl = rt_alloc_slot
     if lt sl 0
