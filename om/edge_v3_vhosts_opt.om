@@ -128,6 +128,23 @@ text ev_t_err_bind "omega-edge-v3: bind/listen failed\n"
 text ev_t_listen "omega-edge-v3: listening TLS 1.3 mode="
 text ev_t_listen_p " on 127.0.0.1:"
 
+text ev_t_m_r_git "git"
+text ev_t_m_r_sqlite "sqlite"
+text ev_t_m_r_zlib "zlib"
+text ev_t_m_r_lua "lua"
+text ev_t_m_r_lz4 "lz4"
+text ev_t_m_r_zstd "zstd"
+text ev_t_m_r_ggml "ggml"
+text ev_t_m_r_cudapp "CUDApp"
+text ev_t_m_r_babel "babel"
+text ev_t_v_blob "blob"
+text ev_t_v_tree "tree"
+text ev_t_v_commits "commits"
+text ev_t_v_commit "commit"
+text ev_t_v_raw "raw"
+text ev_t_v_blame "blame"
+
+
 note ---- Helper checks for WAF, hex, URI rewriting ----
 
 fn ev_is_hex_lower c uchar to bool
@@ -225,6 +242,7 @@ fn ev_rl_gate z ulong cz ulong allen_429 ulong to bool
     if eq allen_429 1
       x = ev_send_429_allen
     else
+      put g_ev_rmeta RM_KEEP 0
       x = ev_send_small ev_t_429 ev_t_b429 0
     end
     ret false
@@ -895,6 +913,100 @@ fn ev_route_interplane_proxy port ulong hpol ulong maxb ulong rtmo ulong buf_mod
   end
 end
 
+fn ev_ip_is_mirror r0 ulong rlen ulong to bool
+  if ev_req_eq r0 rlen ev_t_m_r_git
+    ret true
+  end
+  if ev_req_eq r0 rlen ev_t_m_r_sqlite
+    ret true
+  end
+  if ev_req_eq r0 rlen ev_t_m_r_zlib
+    ret true
+  end
+  if ev_req_eq r0 rlen ev_t_m_r_lua
+    ret true
+  end
+  if ev_req_eq r0 rlen ev_t_m_r_lz4
+    ret true
+  end
+  if ev_req_eq r0 rlen ev_t_m_r_zstd
+    ret true
+  end
+  if ev_req_eq r0 rlen ev_t_m_r_ggml
+    ret true
+  end
+  if ev_req_eq r0 rlen ev_t_m_r_cudapp
+    ret true
+  end
+  if ev_req_eq r0 rlen ev_t_m_r_babel
+    ret true
+  end
+  ret false
+end
+
+fn ev_ip_is_40hex p0 ulong n ulong to bool
+  if ne n 40
+    ret false
+  end
+  for i ulong 40
+    if not ev_is_hex_lower get g_ev_req add p0 i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ev_ip_match_40hex u0 ulong q1 ulong to ulong
+  plen = sub q1 u0
+  if not ev_req_starts u0 plen ev_t_p_drake_s
+    ret 0
+  end
+  r0 = add u0 16
+  sl1 = ev_find_slash r0 q1
+  if ge sl1 q1
+    ret 0
+  end
+  rlen = sub sl1 r0
+  v0 = add sl1 1
+  if ge v0 q1
+    ret 0
+  end
+  sl2 = ev_find_slash v0 q1
+  vlen = sub sl2 v0
+  is_mir = ev_ip_is_mirror r0 rlen
+  if ev_req_eq v0 vlen ev_t_v_blame
+    if is_mir
+      ret 2
+    end
+    ret 1
+  end
+  if or ev_req_eq v0 vlen ev_t_v_commits ev_req_eq v0 vlen ev_t_v_commit
+    if is_mir
+      ret 2
+    end
+    if lt sl2 q1
+      ref0 = add sl2 1
+      sl3 = ev_find_slash ref0 q1
+      if ev_ip_is_40hex ref0 sub sl3 ref0
+        ret 1
+      end
+    end
+    ret 0
+  end
+  is_btr = or ev_req_eq v0 vlen ev_t_v_blob or ev_req_eq v0 vlen ev_t_v_tree ev_req_eq v0 vlen ev_t_v_raw
+  if and is_btr lt sl2 q1
+    ref0 = add sl2 1
+    sl3 = ev_find_slash ref0 q1
+    if ev_ip_is_40hex ref0 sub sl3 ref0
+      if is_mir
+        ret 2
+      end
+      ret 1
+    end
+  end
+  ret 0
+end
+
 fn ev_route_interplane to void
   u0 = get g_ev_rmeta RM_U0
   q1 = get g_ev_rmeta RM_Q1
@@ -942,6 +1054,17 @@ fn ev_route_interplane to void
   if or eq mc 1 eq mc 2
     sr = ev_serve_vhost_static ev_t_root_ip u0 q1 SP_IP_STATIC 0
     if ne sr 1
+      ret
+    end
+  end
+  hx = ev_ip_match_40hex u0 q1
+  if eq hx 2
+    put g_ev_rmeta RM_KEEP 0
+    x = ev_send_small ev_t_410 ev_t_b410 0
+    ret
+  end
+  if eq hx 1
+    if not ev_rl_gate RL_Z_FORGE_HEX RL_CZ_FORGE_HEX 0
       ret
     end
   end

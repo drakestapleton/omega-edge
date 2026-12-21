@@ -16,12 +16,14 @@ const RL_Z_ALLEN_SUBMIT ulong 6
 const RL_Z_ALLEN_VOICE ulong 7
 const RL_Z_AGORA ulong 8
 const RL_Z_FORGE_POST ulong 9
+const RL_Z_FORGE_HEX ulong 10
 
 const RL_CZ_NONE ulong 0
 const RL_CZ_ALLEN ulong 1
 const RL_CZ_NOW ulong 2
 const RL_CZ_FORGE_DL ulong 3
 const RL_CZ_FORGE_GIT ulong 4
+const RL_CZ_FORGE_HEX ulong 5
 
 global g_rl_secret uchar 8
 global g_rl_port ulong 2
@@ -86,6 +88,9 @@ fn rl_zone_cap z ulong to ulong
   if eq z RL_Z_FORGE_POST
     ret 11000
   end
+  if eq z RL_Z_FORGE_HEX
+    ret 3000
+  end
   ret 21000
 end
 
@@ -104,6 +109,9 @@ fn rl_zone_ns_per_milli z ulong to ulong
   end
   if eq z RL_Z_FORGE_POST
     ret 3000000
+  end
+  if eq z RL_Z_FORGE_HEX
+    ret 1000000
   end
   ret 1000000
 end
@@ -135,6 +143,9 @@ fn rl_cz_check ip ulong cz ulong to bool
   end
   if eq cz RL_CZ_FORGE_GIT
     ret and lt pip 16 lt ptot 24
+  end
+  if eq cz RL_CZ_FORGE_HEX
+    ret lt ptot 2
   end
   ret true
 end
@@ -176,8 +187,10 @@ fn rl_take_token ip ulong z ulong now long to bool
   end
   cap = rl_zone_cap z
   npm = rl_zone_ns_per_milli z
-  key = or shl ip 8 or and z 255 1
   key = or shl ip 16 z
+  if eq z RL_Z_FORGE_HEX
+    key = RL_Z_FORGE_HEX
+  end
   if eq key 0
     key = 1
   end

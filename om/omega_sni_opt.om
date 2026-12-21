@@ -54,6 +54,7 @@ const G_BIND_ANY ulong 14
 const G_MAX_SESS ulong 15
 const G_SAT_DROP ulong 16
 const G_IDLE_NS ulong 17
+const G_LOCAL_IP ulong 18
 
 global g_cfg ulong 24
 global g_time long 4
@@ -109,6 +110,7 @@ text t_arg_sandbox "--sandbox"
 text t_arg_bindany "--bind-any"
 text t_arg_maxsess "--max-sess"
 text t_arg_idlems "--idle-ms"
+text t_arg_localip "--local-interplane"
 text t_msg_sandbox " mode=sandbox"
 text t_msg_bindany " bind=0.0.0.0"
 
@@ -620,7 +622,7 @@ fn fill_backend_sa rt ulong to bool
   put g_sa 1 0
   sb = get g_cfg G_SANDBOX
   if eq rt RT_INTERPLANE
-    if eq sb 1
+    if and eq sb 1 eq get g_cfg G_LOCAL_IP 0
       put g_sa 2 uchar 72
       put g_sa 3 uchar 16
     else
@@ -1354,6 +1356,7 @@ fn main to int
   put g_cfg G_BIND_ANY has_flag t_arg_bindany
   put g_cfg G_MAX_SESS parse_named_u64_flag t_arg_maxsess MAX_SESS 8 MAX_SESS
   put g_cfg G_IDLE_NS mul parse_named_u64_flag t_arg_idlems DEF_IDLE_MS 1000 3600000 1000000
+  put g_cfg G_LOCAL_IP has_flag t_arg_localip
   port = parse_u64_arg 1 DEF_PORT 1 65535
   perip = parse_u64_arg 2 DEF_PERIP 1 4096
   nwrk = parse_workers_flag

@@ -70,7 +70,26 @@ mv -f "$BIN/omega-http80-a64linux.tmp" "$BIN/omega-http80-a64linux"
 chmod 755 "$BIN/omega-http80-x86linux.tmp"
 mv -f "$BIN/omega-http80-x86linux.tmp" "$BIN/omega-http80-x86linux"
 
+# omega-edge-v3-opt (both a64linux and x86linux)
+TLS="$OM/tls"
+EDGE_SRCS=(
+  "$TLS/sha2.om" "$TLS/hkdf.om" "$TLS/x25519.om" "$TLS/aesgcm.om" "$TLS/chacha.om" "$OM/chacha_fast.om" "$TLS/ec.om" "$TLS/ecdh.om"
+  "$OM/ecdsa_sign.om" "$OM/tls_cipher_r2.om" "$OM/tls_server_v3_opt.om"
+  "$OM/edge_v3_rl.om" "$OM/edge_v3_http_opt.om" "$OM/edge_v3_vhosts_opt.om" "$OM/edge_v3_worker_opt.om"
+)
+{ printf "om2\n"; cat "${EDGE_SRCS[@]}"; } > "$OM/.build_edge_a64.om"
+OMC_DIAGNOSTICS=2 "$OMC_BIN" < "$OM/.build_edge_a64.om" > "$BIN/omega-edge-v3-opt.tmp"
+rm -f "$OM/.build_edge_a64.om"
+chmod 755 "$BIN/omega-edge-v3-opt.tmp"
+mv -f "$BIN/omega-edge-v3-opt.tmp" "$BIN/omega-edge-v3-opt"
+
+{ printf "target x86linux\nom2\n"; cat "${EDGE_SRCS[@]}" | sed -E "s/^([[:space:]]*)(prev|p|z|s)[[:space:]]*=[[:space:]]*(dit|scrub)[[:space:]].*$/\1\2 = ulong 0/"; } > "$OM/.build_edge_x86.om"
+OMC_DIAGNOSTICS=2 "$OMC_BIN" < "$OM/.build_edge_x86.om" > "$BIN/omega-edge-v3-x86linux.tmp"
+rm -f "$OM/.build_edge_x86.om"
+chmod 755 "$BIN/omega-edge-v3-x86linux.tmp"
+mv -f "$BIN/omega-edge-v3-x86linux.tmp" "$BIN/omega-edge-v3-x86linux"
+
 echo "Built pure seeded-OM-2 static ELFs (OMC=$GOT_SHA):"
-for b in omega-revtun-a64linux omega-revtun-x86linux omega-sni omega-sni-x86linux omega-http80-a64linux omega-http80-x86linux; do
+for b in omega-revtun-a64linux omega-revtun-x86linux omega-sni omega-sni-x86linux omega-http80-a64linux omega-http80-x86linux omega-edge-v3-opt omega-edge-v3-x86linux; do
   printf "  %s  %8d B  bin/%s\n" "$(sha256sum "$BIN/$b" | awk "{print \$1}")" "$(wc -c < "$BIN/$b" | tr -d " ")" "$b"
 done
