@@ -1,0 +1,1023 @@
+note SPDX-License-Identifier: Apache-2.0
+note src/proto.om
+note Pure seeded OM-2 OMTN01 Encrypted TCP Tunnel Protocol:
+note   - Mutual RFC 8032 Ed25519 authentication against explicit pinned 32B pubkey allowlist
+note   - Ephemeral RFC 7748 X25519 ECDH forward-secure key agreement bound to SHA-256 transcript
+note   - Per-session 16-byte CSPRNG client+server nonces + atomic memfd/flock anti-replay ring
+note   - RFC 8439 AEAD_CHACHA20_POLY1305 authenticated encryption with strict monotonic 64-bit seq
+note   - Zero-buffering full-duplex TCP stream relay with half-close (SHUT_WR) propagation
+
+const TN_HDR_LEN ulong 16
+const TN_VER ulong 1
+const TN_MT_CLI_HELLO ulong 1
+const TN_MT_SRV_HELLO ulong 2
+const TN_MT_ENC ulong 16
+const TN_HELLO_BODY ulong 144
+const TN_HELLO_TOT ulong 160
+const TN_MAX_CHUNK ulong 32768
+const TN_INNER_HDR ulong 8
+const TN_MAX_CT ulong 32792
+const TN_WIRE_CAP ulong 32816
+const TN_REPLAY_BUCKETS ulong 512
+const TN_REPLAY_SLOTS ulong 8
+const TN_REPLAY_BKT_BYTES ulong 136
+const TN_HS_TIMEOUT_MS long 10000
+const TN_IO_TIMEOUT_MS long 30000
+const TN_POLL_IDLE_NS long 300000000000
+const TN_POLL_HALF_NS long 10000000000
+
+const TN_F_OPEN ulong 1
+const TN_F_OPEN_OK ulong 2
+const TN_F_OPEN_ERR ulong 3
+const TN_F_DATA ulong 4
+const TN_F_EOF ulong 5
+const TN_F_CLOSE ulong 6
+
+text tn_magic "OMTN"
+text tn_dom_c2s_h "OMTN01-C2S-HELLO"
+text tn_dom_s2c_h "OMTN01-S2C-HELLO"
+text tn_dom_trans "OMTN01-TRANSCRIPT"
+text tn_dom_kc2s "OMTN01-KDF-C2S"
+text tn_dom_ks2c "OMTN01-KDF-S2C"
+text tn_dom_ic2s "OMTN01-IV-C2S"
+text tn_dom_is2c "OMTN01-IV-S2C"
+text tn_proc_fd "/proc/self/fd/"
+text tn_kw_any "any"
+
+global tn_my_seed uchar 32
+global tn_my_pk uchar 32
+global tn_allow_pks uchar *
+global tn_allow_cap ulong 1
+global tn_allow_cnt ulong 1
+global tn_allow_open ulong 1
+global tn_peer_pk uchar 32
+global tn_c_nonce uchar 16
+global tn_s_nonce uchar 16
+global tn_tx_key uchar 32
+global tn_tx_iv uchar 12
+global tn_tx_seq ulong 1
+global tn_rx_key uchar 32
+global tn_rx_iv uchar 12
+global tn_rx_seq ulong 1
+global tn_replay_mfd int 1
+global tn_last_hello uchar 160
+global tn_tamper_mode ulong 1
+global tn_th_buf uchar 32
+global tn_hs_cpk uchar 32
+global tn_hs_spk uchar 32
+global tn_hs_ecp uchar 32
+global tn_hs_esp uchar 32
+global tn_hs_epriv uchar 32
+
+fn tn_sess_zero to void
+for i ulong 32
+put tn_tx_key i 0
+put tn_rx_key i 0
+put tn_peer_pk i 0
+put tn_th_buf i 0
+put tn_hs_epriv i 0
+end
+for i ulong 12
+put tn_tx_iv i 0
+put tn_rx_iv i 0
+end
+for i ulong 16
+put tn_c_nonce i 0
+put tn_s_nonce i 0
+end
+put tn_tx_seq 0 0
+put tn_rx_seq 0 0
+end
+
+fn tn_build_proc_fd_path mfd int out_p edit uchar 64 to ulong
+pl = len tn_proc_fd
+for i ulong pl bound 32
+put out_p i get tn_proc_fd i
+end
+dig = new uchar 24 0
+x = ulong mfd
+k = ulong 24
+for i ulong 20
+k = sub k 1
+put dig k uchar add 48 rem x 10
+x = div x 10
+if eq x 0
+break
+end
+end
+cnt = sub 24 k
+for j ulong cnt bound 24
+put out_p add pl j get dig add k j
+end
+ret add pl cnt
+end
+
+fn tn_ring_check_slot ring view uchar 136 s ulong nc view uchar 16 to bool
+base = add 8 mul s 16
+for i ulong 16
+if ne get ring add base i get nc i
+ret false
+end
+end
+ret true
+end
+
+note Atomic cross-process 4096-slot bucketed anti-replay ring via memfd + /proc/self/fd + flock.
+fn tn_replay_check_and_add nc view uchar 16 to bool
+mfd = get tn_replay_mfd 0
+if lt mfd 0
+ret false
+end
+pbuf = new uchar 64 0
+ring = new uchar 136 0
+plen = tn_build_proc_fd_path mfd pbuf
+lfd = pl_open_rdwr part pbuf 0 plen
+if lt lfd 0
+ret false
+end
+if ne pl_flock_ex int lfd 0
+pl_close int lfd
+ret false
+end
+bucket = and ul_get_u64le nc 0 511
+pos = long mul bucket TN_REPLAY_BKT_BYTES
+if ne pl_pread int lfd ring 136 pos 136
+pl_flock_un int lfd
+pl_close int lfd
+ret false
+end
+cnt = ul_get_u64le ring 0
+used = cnt
+if gt used TN_REPLAY_SLOTS
+used = TN_REPLAY_SLOTS
+end
+for s ulong used bound 8
+if tn_ring_check_slot ring s nc
+pl_flock_un int lfd
+pl_close int lfd
+ret false
+end
+end
+slot = rem cnt TN_REPLAY_SLOTS
+base = add 8 mul slot 16
+for i ulong 16
+put ring add base i get nc i
+end
+ul_put_u64le ring 0 add cnt 1
+wr = pl_pwrite int lfd ring 136 pos
+pl_flock_un int lfd
+pl_close int lfd
+ret eq wr 136
+end
+
+fn tn_allow_add_pk pk view uchar 32 to bool
+cnt = get tn_allow_cnt 0
+cap = get tn_allow_cap 0
+if ge cnt cap
+ncap = ulong 32
+if gt cap 0
+ncap = mul cap 2
+end
+er = enlarge tn_allow_pks mul ncap 32
+if ne er 0
+ret false
+end
+put tn_allow_cap 0 ncap
+end
+base = mul cnt 32
+for i ulong 32
+put tn_allow_pks add base i get pk i
+end
+put tn_allow_cnt 0 add cnt 1
+ret true
+end
+
+fn tn_allow_parse_line lb view uchar 256 llen ulong added edit ulong 1 to bool
+pk = new uchar 32 0
+lh = new uchar 64 0
+p = ulong 0
+while lt p llen bound 256
+if not ul_is_ws get lb p
+break
+end
+p = add p 1
+end
+if ge p llen
+ret true
+end
+if eq get lb p 35
+ret true
+end
+if lt sub llen p 64
+ret false
+end
+for j ulong 64
+put lh j get lb add p j
+end
+if gt llen add p 64
+nxt = get lb add p 64
+if and not ul_is_ws nxt ne nxt 35
+ret false
+end
+end
+if not ul_hex_decode_32 lh 0 pk
+ret false
+end
+if not tn_allow_add_pk pk
+ret false
+end
+put added 0 add get added 0 1
+ret true
+end
+
+fn tn_allow_feed chunk view uchar 4096 rn ulong lb edit uchar 256 st edit ulong 2 added edit ulong 1 to bool
+for i ulong rn bound 4096
+ch = get chunk i
+if eq ch 10
+if eq get st 1 0
+if gt get st 0 0
+if not tn_allow_parse_line lb get st 0 added
+ret false
+end
+end
+end
+put st 0 0
+put st 1 0
+else
+if eq get st 1 0
+ll = get st 0
+if lt ll 255
+put lb ll ch
+put st 0 add ll 1
+else
+put st 1 1
+end
+end
+end
+end
+ret true
+end
+
+fn tn_load_allowlist spec view uchar * slen ulong to bool
+pk = new uchar 32 0
+chunk = new uchar 4096 0
+lb = new uchar 256 0
+st = new ulong 2 0
+added = new ulong 1 0
+put tn_allow_cnt 0 0
+put tn_allow_open 0 0
+if ul_streq spec slen tn_kw_any
+put tn_allow_open 0 1
+ret true
+end
+if eq slen 64
+if ul_hex_decode_32 spec 0 pk
+ret tn_allow_add_pk pk
+end
+end
+fd = pl_open_rd part spec 0 slen
+if lt fd 0
+ret false
+end
+ok = true
+while true bound 9223372036854775807
+rn = pl_read int fd chunk 0 4096
+if eq rn -4
+continue
+end
+if lt rn 0
+ok = false
+break
+end
+if eq rn 0
+break
+end
+if not tn_allow_feed chunk ulong rn lb st added
+ok = false
+break
+end
+end
+pl_close int fd
+if not ok
+ret false
+end
+if eq get st 1 0
+if gt get st 0 0
+if not tn_allow_parse_line lb get st 0 added
+ret false
+end
+end
+end
+ret gt get added 0 0
+end
+
+fn tn_allow_contains pk view uchar 32 to bool
+if ne get tn_allow_open 0 0
+ret true
+end
+cnt = get tn_allow_cnt 0
+for s ulong cnt bound 9223372036854775807
+base = mul s 32
+diff = uchar 0
+for i ulong 32
+diff = or diff xor get tn_allow_pks add base i get pk i
+end
+if eq diff 0
+ret true
+end
+end
+ret false
+end
+
+fn tn_set_my_seed sd view uchar 32 to void
+pk = new uchar 32 0
+ues_pubkey sd pk
+for i ulong 32
+put tn_my_seed i get sd i
+put tn_my_pk i get pk i
+end
+end
+
+fn tn_ed_sign_my msg view uchar * mlen ulong sig edit uchar 64 to bool
+sd = new uchar 32 0
+m = new uchar 65536 0
+if gt mlen 65504
+ret false
+end
+for i ulong 32
+put sd i get tn_my_seed i
+end
+for i ulong mlen bound 65504
+put m i get msg i
+end
+ues_sign sd m mlen sig
+for i ulong 32
+put sd i 0
+end
+ret true
+end
+
+fn tn_ed_verify_pk pk view uchar 32 msg view uchar * mlen ulong sig view uchar 64 to bool
+m = new uchar 65536 0
+if gt mlen 65536
+ret false
+end
+for i ulong mlen bound 65536
+put m i get msg i
+end
+ok = edverify pk m mlen sig 0
+ret eq ok 1
+end
+
+fn tn_send_all fd int buf edit uchar * n ulong to bool
+off = ulong 0
+while lt off n bound 65536
+k = pl_sock_send fd buf off sub n off
+if le k 0
+ret false
+end
+off = add off ulong k
+end
+ret true
+end
+
+fn tn_recv_exact fd int buf edit uchar * off ulong need ulong tmo long to bool
+got = ulong 0
+while lt got need bound 65536
+k = pl_sock_recv fd buf add off got sub need got tmo
+if le k 0
+ret false
+end
+got = add got ulong k
+end
+ret true
+end
+
+fn tn_write_hdr buf edit uchar * mtype ulong seq_or_fl ulong blen ulong to void
+for i ulong 4
+put buf i get tn_magic i
+end
+ul_put_u16 buf 4 TN_VER
+ul_put_u16 buf 6 mtype
+ul_put_u32 buf 8 seq_or_fl
+ul_put_u32 buf 12 blen
+end
+
+fn tn_check_hdr buf view uchar * want_type ulong out_seq edit ulong 1 out_len edit ulong 1 to bool
+for i ulong 4
+if ne get buf i get tn_magic i
+ret false
+end
+end
+if ne ul_get_u16 buf 4 TN_VER
+ret false
+end
+if ne ul_get_u16 buf 6 want_type
+ret false
+end
+put out_seq 0 ul_get_u32 buf 8
+put out_len 0 ul_get_u32 buf 12
+ret true
+end
+
+fn tn_compute_transcript to void
+t = new uchar 32 0
+n16 = new uchar 16 0
+shs_init
+shs_update tn_dom_trans 0 len tn_dom_trans
+for i ulong 32
+put t i get tn_hs_cpk i
+end
+shs_update t 0 32
+for i ulong 32
+put t i get tn_hs_spk i
+end
+shs_update t 0 32
+for i ulong 32
+put t i get tn_hs_ecp i
+end
+shs_update t 0 32
+for i ulong 32
+put t i get tn_hs_esp i
+end
+shs_update t 0 32
+for i ulong 16
+put n16 i get tn_c_nonce i
+end
+shs_update n16 0 16
+for i ulong 16
+put n16 i get tn_s_nonce i
+end
+shs_update n16 0 16
+shs_final t
+for i ulong 32
+put tn_th_buf i get t i
+end
+end
+
+fn tn_kdf_one dom view uchar * ss view uchar 32 th view uchar 32 dst edit uchar 32 to void
+shs_init
+shs_update dom 0 len dom
+shs_update ss 0 32
+shs_update th 0 32
+shs_final dst
+end
+
+fn tn_install_keys is_server bool ss view uchar 32 to void
+th = new uchar 32 0
+kc2s = new uchar 32 0
+ks2c = new uchar 32 0
+iv = new uchar 32 0
+for i ulong 32
+put th i get tn_th_buf i
+end
+tn_kdf_one tn_dom_kc2s ss th kc2s
+tn_kdf_one tn_dom_ks2c ss th ks2c
+for i ulong 32
+if is_server
+put tn_tx_key i get ks2c i
+put tn_rx_key i get kc2s i
+else
+put tn_tx_key i get kc2s i
+put tn_rx_key i get ks2c i
+end
+put kc2s i 0
+put ks2c i 0
+end
+tn_kdf_one tn_dom_ic2s ss th iv
+for i ulong 12
+if is_server
+put tn_rx_iv i get iv i
+else
+put tn_tx_iv i get iv i
+end
+end
+tn_kdf_one tn_dom_is2c ss th iv
+for i ulong 12
+if is_server
+put tn_tx_iv i get iv i
+else
+put tn_rx_iv i get iv i
+end
+end
+for i ulong 32
+put iv i 0
+end
+put tn_tx_seq 0 0
+put tn_rx_seq 0 0
+end
+
+fn tn_cli_send_hello fd int to ulong
+ep = new uchar 32 0
+epu = new uchar 32 0
+cn = new uchar 16 0
+frm = new uchar 160 0
+smsg = new uchar 112 0
+sig = new uchar 64 0
+if ne pl_random ep 0 32 32
+ret OMTN_ERR_HANDSHAKE
+end
+if ne pl_random cn 0 16 16
+ret OMTN_ERR_HANDSHAKE
+end
+if ne x25519_base ep epu 1
+ret OMTN_ERR_HANDSHAKE
+end
+tn_write_hdr frm TN_MT_CLI_HELLO 0 TN_HELLO_BODY
+for i ulong 32
+put tn_hs_epriv i get ep i
+put tn_hs_cpk i get tn_my_pk i
+put tn_hs_ecp i get epu i
+put frm add 16 i get tn_my_pk i
+put frm add 48 i get epu i
+put ep i 0
+end
+for i ulong 16
+put frm add 80 i get cn i
+put tn_c_nonce i get cn i
+end
+for i ulong 16
+put smsg i get tn_dom_c2s_h i
+end
+for i ulong 96
+put smsg add 16 i get frm i
+end
+if not tn_ed_sign_my smsg 112 sig
+ret OMTN_ERR_HANDSHAKE
+end
+for i ulong 64
+put frm add 96 i get sig i
+end
+for i ulong 160
+put tn_last_hello i get frm i
+end
+if not tn_send_all fd frm TN_HELLO_TOT
+ret OMTN_ERR_IO
+end
+ret OMTN_OK
+end
+
+fn tn_cli_recv_hello fd int to ulong
+rfrm = new uchar 160 0
+rseq = new ulong 1 0
+rlen = new ulong 1 0
+spk = new uchar 32 0
+ssig = new uchar 64 0
+vmsg = new uchar 48 0
+if not tn_recv_exact fd rfrm 0 TN_HELLO_TOT TN_HS_TIMEOUT_MS
+ret OMTN_ERR_HANDSHAKE
+end
+if not tn_check_hdr rfrm TN_MT_SRV_HELLO rseq rlen
+ret OMTN_ERR_HANDSHAKE
+end
+if ne get rlen 0 TN_HELLO_BODY
+ret OMTN_ERR_HANDSHAKE
+end
+for i ulong 32
+put spk i get rfrm add 16 i
+put tn_hs_spk i get rfrm add 16 i
+put tn_hs_esp i get rfrm add 48 i
+end
+for i ulong 16
+put tn_s_nonce i get rfrm add 80 i
+end
+for i ulong 64
+put ssig i get rfrm add 96 i
+end
+if not tn_allow_contains spk
+ret OMTN_ERR_UNAUTH
+end
+tn_compute_transcript
+for i ulong 16
+put vmsg i get tn_dom_s2c_h i
+end
+for i ulong 32
+put vmsg add 16 i get tn_th_buf i
+end
+if not tn_ed_verify_pk spk vmsg 48 ssig
+ret OMTN_ERR_UNAUTH
+end
+for i ulong 32
+put tn_peer_pk i get spk i
+end
+ret OMTN_OK
+end
+
+fn tn_finish_dh is_server bool to ulong
+ep = new uchar 32 0
+peer_ep = new uchar 32 0
+ss = new uchar 32 0
+for i ulong 32
+put ep i get tn_hs_epriv i
+put tn_hs_epriv i 0
+if is_server
+put peer_ep i get tn_hs_ecp i
+else
+put peer_ep i get tn_hs_esp i
+end
+end
+okss = x25519_scalarmult ep peer_ep ss
+for i ulong 32
+put ep i 0
+end
+if ne okss 1
+ret OMTN_ERR_HANDSHAKE
+end
+tn_install_keys is_server ss
+for i ulong 32
+put ss i 0
+end
+ret OMTN_OK
+end
+
+fn tn_handshake_client fd int to ulong
+tn_sess_zero
+rc = tn_cli_send_hello fd
+if ne rc OMTN_OK
+tn_sess_zero
+ret rc
+end
+rc = tn_cli_recv_hello fd
+if ne rc OMTN_OK
+tn_sess_zero
+ret rc
+end
+rc = tn_finish_dh false
+if ne rc OMTN_OK
+tn_sess_zero
+ret rc
+end
+ret OMTN_OK
+end
+
+fn tn_srv_recv_hello fd int to ulong
+rfrm = new uchar 160 0
+rseq = new ulong 1 0
+rlen = new ulong 1 0
+cpk = new uchar 32 0
+cn = new uchar 16 0
+csig = new uchar 64 0
+vmsg = new uchar 112 0
+if not tn_recv_exact fd rfrm 0 TN_HELLO_TOT TN_HS_TIMEOUT_MS
+ret OMTN_ERR_HANDSHAKE
+end
+if not tn_check_hdr rfrm TN_MT_CLI_HELLO rseq rlen
+ret OMTN_ERR_HANDSHAKE
+end
+if ne get rlen 0 TN_HELLO_BODY
+ret OMTN_ERR_HANDSHAKE
+end
+for i ulong 32
+put cpk i get rfrm add 16 i
+put tn_hs_cpk i get rfrm add 16 i
+put tn_hs_ecp i get rfrm add 48 i
+end
+for i ulong 16
+put cn i get rfrm add 80 i
+end
+for i ulong 64
+put csig i get rfrm add 96 i
+end
+if not tn_allow_contains cpk
+ret OMTN_ERR_UNAUTH
+end
+for i ulong 16
+put vmsg i get tn_dom_c2s_h i
+end
+for i ulong 96
+put vmsg add 16 i get rfrm i
+end
+if not tn_ed_verify_pk cpk vmsg 112 csig
+ret OMTN_ERR_UNAUTH
+end
+if not tn_replay_check_and_add cn
+ret OMTN_ERR_REPLAY
+end
+for i ulong 16
+put tn_c_nonce i get cn i
+end
+for i ulong 32
+put tn_peer_pk i get cpk i
+end
+ret OMTN_OK
+end
+
+fn tn_srv_send_hello fd int to ulong
+ep = new uchar 32 0
+epu = new uchar 32 0
+sn = new uchar 16 0
+smsg = new uchar 48 0
+ssig = new uchar 64 0
+frm = new uchar 160 0
+if ne pl_random ep 0 32 32
+ret OMTN_ERR_HANDSHAKE
+end
+if ne pl_random sn 0 16 16
+ret OMTN_ERR_HANDSHAKE
+end
+if ne x25519_base ep epu 1
+ret OMTN_ERR_HANDSHAKE
+end
+for i ulong 32
+put tn_hs_epriv i get ep i
+put tn_hs_spk i get tn_my_pk i
+put tn_hs_esp i get epu i
+put ep i 0
+end
+for i ulong 16
+put tn_s_nonce i get sn i
+end
+tn_compute_transcript
+for i ulong 16
+put smsg i get tn_dom_s2c_h i
+end
+for i ulong 32
+put smsg add 16 i get tn_th_buf i
+end
+if not tn_ed_sign_my smsg 48 ssig
+ret OMTN_ERR_HANDSHAKE
+end
+tn_write_hdr frm TN_MT_SRV_HELLO 0 TN_HELLO_BODY
+for i ulong 32
+put frm add 16 i get tn_my_pk i
+put frm add 48 i get epu i
+end
+for i ulong 16
+put frm add 80 i get sn i
+end
+for i ulong 64
+put frm add 96 i get ssig i
+end
+if not tn_send_all fd frm TN_HELLO_TOT
+ret OMTN_ERR_IO
+end
+ret OMTN_OK
+end
+
+fn tn_handshake_server fd int to ulong
+tn_sess_zero
+rc = tn_srv_recv_hello fd
+if ne rc OMTN_OK
+tn_sess_zero
+ret rc
+end
+rc = tn_srv_send_hello fd
+if ne rc OMTN_OK
+tn_sess_zero
+ret rc
+end
+rc = tn_finish_dh true
+if ne rc OMTN_OK
+tn_sess_zero
+ret rc
+end
+ret OMTN_OK
+end
+
+fn tn_build_kn is_tx bool seq ulong kn edit uchar 44 to void
+for i ulong 32
+if is_tx
+put kn i get tn_tx_key i
+else
+put kn i get tn_rx_key i
+end
+end
+for i ulong 12
+if is_tx
+put kn add 32 i get tn_tx_iv i
+else
+put kn add 32 i get tn_rx_iv i
+end
+end
+for i ulong 8
+sb = uchar and shr seq mul i 8 255
+put kn add 36 i xor get kn add 36 i sb
+end
+end
+
+fn tn_pack_ih ftype ulong aux ulong to ulong
+p0 = and ftype 255
+p3 = shl and aux 4294967295 32
+ret or p0 p3
+end
+
+fn tn_pack_ih_sid ftype ulong sid ulong aux ulong to ulong
+p0 = and ftype 255
+p2 = shl and sid 65535 16
+p3 = shl and aux 4294967295 32
+ret or or p0 p2 p3
+end
+
+fn tn_apply_tamper wbuf edit uchar 32816 ct_len ulong to void
+tm = get tn_tamper_mode 0
+if eq tm 1
+put wbuf 16 xor get wbuf 16 uchar 1
+end
+if eq tm 2
+put wbuf sub add 16 ct_len 1 xor get wbuf sub add 16 ct_len 1 uchar 1
+end
+if eq tm 3
+put wbuf 8 xor get wbuf 8 uchar 1
+end
+end
+
+fn tn_seal_and_send fd int seq ulong wbuf edit uchar 32816 ct_len ulong to ulong
+kn = new uchar 44 0
+aad = new uchar 16 0
+tn_build_kn true seq kn
+for i ulong 16
+put aad i get wbuf i
+end
+rc = aead_chacha_seal kn aad part wbuf 16 ct_len
+for i ulong 44
+put kn i 0
+end
+if ne rc 0
+ret OMTN_ERR_AEAD
+end
+tn_apply_tamper wbuf ct_len
+if not tn_send_all fd wbuf add TN_HDR_LEN ct_len
+ret OMTN_ERR_IO
+end
+put tn_tx_seq 0 add seq 1
+ret OMTN_OK
+end
+
+fn tn_send_frame fd int ftype ulong aux ulong pay view uchar * plen ulong to ulong
+wbuf = new uchar 32816 0
+if gt plen TN_MAX_CHUNK
+ret OMTN_ERR_PROTO
+end
+seq = get tn_tx_seq 0
+if ge seq 4294967295
+ret OMTN_ERR_REPLAY
+end
+ct_len = add add TN_INNER_HDR plen 16
+tn_write_hdr wbuf TN_MT_ENC and seq 4294967295 ct_len
+ul_put_u64le wbuf 16 tn_pack_ih ftype aux
+for i ulong plen bound 32768
+put wbuf add 24 i get pay i
+end
+ret tn_seal_and_send fd seq wbuf ct_len
+end
+
+fn tn_unpack_inner wbuf view uchar 32816 cl ulong out_meta edit ulong 5 out_pay edit uchar 32768 to void
+plen = sub sub cl 16 TN_INNER_HDR
+put out_meta 0 ulong get wbuf 16
+put out_meta 1 ulong get wbuf 17
+put out_meta 2 ul_get_u16 wbuf 18
+put out_meta 3 ul_get_u32 wbuf 20
+put out_meta 4 plen
+for i ulong plen bound 32768
+put out_pay i get wbuf add 24 i
+end
+end
+
+fn tn_recv_frame fd int out_meta edit ulong 5 out_pay edit uchar 32768 to ulong
+wbuf = new uchar 32816 0
+rseq = new ulong 1 0
+ct_len = new ulong 1 0
+kn = new uchar 44 0
+aad = new uchar 16 0
+exp_seq = get tn_rx_seq 0
+if ge exp_seq 4294967295
+ret OMTN_ERR_REPLAY
+end
+if not tn_recv_exact fd wbuf 0 TN_HDR_LEN TN_IO_TIMEOUT_MS
+ret OMTN_ERR_IO
+end
+if not tn_check_hdr wbuf TN_MT_ENC rseq ct_len
+ret OMTN_ERR_PROTO
+end
+cl = get ct_len 0
+if or lt cl add TN_INNER_HDR 16 gt cl TN_MAX_CT
+ret OMTN_ERR_PROTO
+end
+if ne get rseq 0 and exp_seq 4294967295
+ret OMTN_ERR_REPLAY
+end
+if not tn_recv_exact fd wbuf TN_HDR_LEN cl TN_IO_TIMEOUT_MS
+ret OMTN_ERR_IO
+end
+tn_build_kn false exp_seq kn
+for i ulong 16
+put aad i get wbuf i
+end
+rc = aead_chacha_open kn aad part wbuf 16 cl
+for i ulong 44
+put kn i 0
+end
+if ne rc 0
+ret OMTN_ERR_AEAD
+end
+tn_unpack_inner wbuf cl out_meta out_pay
+put tn_rx_seq 0 add exp_seq 1
+ret OMTN_OK
+end
+
+note ---- Full-Duplex Zero-Buffering Encrypted TCP Stream Relay ----
+
+fn tn_set_pfd pfds edit uchar * idx ulong fd int ev ulong to void
+off = mul idx 8
+if lt fd 0
+put pfds off 255
+put pfds add off 1 255
+put pfds add off 2 255
+put pfds add off 3 255
+else
+ul_put_u32 pfds off ulong fd
+end
+ul_put_u16 pfds add off 4 ev
+ul_put_u16 pfds add off 6 0
+end
+
+note Returns: 0 = continue, 1 = peer sent EOF (half-closed), 2 = abort/error
+fn tn_step_from_tun tun_fd int app_fd int buf edit uchar 32768 meta edit ulong 5 to ulong
+emp = new uchar 1 0
+rc = tn_recv_frame tun_fd meta buf
+if ne rc OMTN_OK
+ret 2
+end
+ft = get meta 0
+if eq ft TN_F_DATA
+pl = get meta 4
+if gt pl 0
+if not tn_send_all app_fd buf pl
+ign = tn_send_frame tun_fd TN_F_CLOSE 0 emp 0
+ret 2
+end
+end
+ret 0
+end
+if eq ft TN_F_EOF
+pl_shutdown_wr app_fd
+ret 1
+end
+ret 2
+end
+
+note Returns: 0 = continue, 1 = app sent EOF (half-closed), 2 = abort/error
+fn tn_step_from_app tun_fd int app_fd int buf edit uchar 32768 to ulong
+emp = new uchar 1 0
+rn = pl_sock_recv_once app_fd buf TN_MAX_CHUNK
+if gt rn 0
+src = tn_send_frame tun_fd TN_F_DATA 0 buf ulong rn
+if ne src OMTN_OK
+ret 2
+end
+ret 0
+end
+if eq rn 0
+ign = tn_send_frame tun_fd TN_F_EOF 0 emp 0
+ret 1
+end
+ign2 = tn_send_frame tun_fd TN_F_CLOSE 0 emp 0
+ret 2
+end
+
+fn tn_relay_loop tun_fd int app_fd int to void
+pfds = new uchar 16 0
+buf = new uchar 32768 0
+meta = new ulong 5 0
+app_eof = false
+tun_eof = false
+while or not app_eof not tun_eof bound 9223372036854775807
+if tun_eof
+tn_set_pfd pfds 0 -1 0
+else
+tn_set_pfd pfds 0 tun_fd 1
+end
+if app_eof
+tn_set_pfd pfds 1 -1 0
+else
+tn_set_pfd pfds 1 app_fd 1
+end
+tmo = TN_POLL_IDLE_NS
+if or app_eof tun_eof
+tmo = TN_POLL_HALF_NS
+end
+pr = pl_pollfds pfds 16 tmo
+if le pr 0
+break
+end
+if and not tun_eof ne and ul_get_u16 pfds 6 57 0
+sr = tn_step_from_tun tun_fd app_fd buf meta
+if eq sr 2
+break
+end
+if eq sr 1
+tun_eof = true
+end
+end
+if and not app_eof ne and ul_get_u16 pfds 14 57 0
+ar = tn_step_from_app tun_fd app_fd buf
+if eq ar 2
+break
+end
+if eq ar 1
+app_eof = true
+end
+end
+end
+tn_sess_zero
+end

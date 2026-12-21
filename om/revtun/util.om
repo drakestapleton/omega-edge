@@ -1,0 +1,478 @@
+note SPDX-License-Identifier: Apache-2.0
+note src/util.om
+note Pure seeded OM-2 utilities for omega-tunnel (OMTN01):
+note   - Little-endian integer encoding/decoding
+note   - Hex encoding/decoding (32B seeds/pubkeys/hashes)
+note   - IPv4 + port parser & fail-closed bind/endpoint policy (refuses 0.0.0.0 wildcard!)
+note   - Key file (.key) and allowlist (.pub or inline 64-hex) loaders
+note   - Buffered stdout/stderr output helpers
+
+const OMTN_IPV4_LOOPBACK ulong 2130706433
+const OMTN_ALLOW_CAP ulong 32
+
+const OMTN_OK ulong 0
+const OMTN_ERR_ARGS ulong 2
+const OMTN_ERR_IO ulong 3
+const OMTN_ERR_KEY ulong 4
+const OMTN_ERR_WILDCARD_BIND ulong 12
+const OMTN_ERR_SOCK ulong 20
+const OMTN_ERR_HANDSHAKE ulong 21
+const OMTN_ERR_UNAUTH ulong 22
+const OMTN_ERR_REPLAY ulong 23
+const OMTN_ERR_AEAD ulong 24
+const OMTN_ERR_PROTO ulong 25
+const OMTN_ERR_PORT_DENIED ulong 29
+const OMTN_ERR_UPSTREAM ulong 30
+
+global ul_out uchar 4096
+global ul_olen ulong 1
+global ul_num uchar 24
+
+text ul_nl "\n"
+
+fn ul_flush fd int to void
+tmp = new uchar 4096 0
+n = get ul_olen 0
+if gt n 0
+for i ulong n bound 4096
+put tmp i get ul_out i
+end
+ign = pl_write fd tmp 0 n
+put ul_olen 0 0
+end
+end
+
+fn ul_putc ch uchar to void
+p = get ul_olen 0
+if ge p 4090
+ul_flush 1
+p = ulong 0
+end
+put ul_out p ch
+put ul_olen 0 add p 1
+end
+
+fn ul_puts s view uchar * to void
+n = len s
+for i ulong n bound 4096
+ul_putc get s i
+end
+end
+
+fn ul_put_u64 v ulong to void
+x = v
+p = ulong 24
+for i ulong 21
+p = sub p 1
+put ul_num p uchar add 48 rem x 10
+x = div x 10
+if eq x 0
+break
+end
+end
+cnt = sub 24 p
+for j ulong cnt bound 24
+ul_putc get ul_num add p j
+end
+end
+
+fn ul_put_hex_b b uchar to void
+hi = shr ulong b 4
+lo = and ulong b 15
+if lt hi 10
+ul_putc uchar add 48 hi
+else
+ul_putc uchar add 87 hi
+end
+if lt lo 10
+ul_putc uchar add 48 lo
+else
+ul_putc uchar add 87 lo
+end
+end
+
+fn ul_put_hex buf view uchar * off ulong n ulong to void
+for i ulong n bound 256
+ul_put_hex_b get buf add off i
+end
+end
+
+fn ul_eputs s view uchar * to void
+ign = pl_write 2 s 0 len s
+end
+
+fn ul_eput_u64 v ulong to void
+x = v
+p = ulong 24
+b = new uchar 24 0
+for i ulong 21
+p = sub p 1
+put b p uchar add 48 rem x 10
+x = div x 10
+if eq x 0
+break
+end
+end
+ign = pl_write 2 b p sub 24 p
+end
+
+fn ul_put_u16 b edit uchar * o ulong v ulong to void
+put b o uchar and v 255
+put b add o 1 uchar and shr v 8 255
+end
+
+fn ul_put_u32 b edit uchar * o ulong v ulong to void
+put b o uchar and v 255
+put b add o 1 uchar and shr v 8 255
+put b add o 2 uchar and shr v 16 255
+put b add o 3 uchar and shr v 24 255
+end
+
+fn ul_put_u64le b edit uchar * o ulong v ulong to void
+for i ulong 8
+put b add o i uchar and shr v mul i 8 255
+end
+end
+
+fn ul_get_u16 b view uchar * o ulong to ulong
+ret or ulong get b o shl ulong get b add o 1 8
+end
+
+fn ul_get_u32 b view uchar * o ulong to ulong
+b0 = ulong get b o
+b1 = shl ulong get b add o 1 8
+b2 = shl ulong get b add o 2 16
+b3 = shl ulong get b add o 3 24
+ret or or b0 b1 or b2 b3
+end
+
+fn ul_get_u64le b view uchar * o ulong to ulong
+v = ulong 0
+for i ulong 8
+v = or v shl ulong get b add o i mul i 8
+end
+ret v
+end
+
+fn ul_hex_nibble ch uchar to long
+if and ge ch 48 le ch 57
+ret long sub ch 48
+end
+if and ge ch 97 le ch 102
+ret long add 10 sub ch 97
+end
+if and ge ch 65 le ch 70
+ret long add 10 sub ch 65
+end
+ret -1
+end
+
+fn ul_hex_decode_32 src view uchar * off ulong dst edit uchar 32 to bool
+for i ulong 32
+h = ul_hex_nibble get src add off mul i 2
+l = ul_hex_nibble get src add add off mul i 2 1
+if or lt h 0 lt l 0
+ret false
+end
+put dst i uchar or shl ulong h 4 ulong l
+end
+ret true
+end
+
+fn ul_hex_encode_32 src view uchar 32 dst edit uchar * to void
+for i ulong 32
+b = ulong get src i
+hi = shr b 4
+lo = and b 15
+if lt hi 10
+put dst mul i 2 uchar add 48 hi
+else
+put dst mul i 2 uchar add 87 hi
+end
+if lt lo 10
+put dst add mul i 2 1 uchar add 48 lo
+else
+put dst add mul i 2 1 uchar add 87 lo
+end
+end
+end
+
+fn ul_streq a view uchar * alen ulong b view uchar * to bool
+if ne alen len b
+ret false
+end
+for i ulong alen bound 256
+if ne get a i get b i
+ret false
+end
+end
+ret true
+end
+
+fn ul_find_char s view uchar * off ulong n ulong ch uchar to long
+for i ulong n bound 4096
+if eq get s add off i ch
+ret long add off i
+end
+end
+ret -1
+end
+
+fn ul_parse_u64 s view uchar * off ulong n ulong dst edit ulong 1 to bool
+if or eq n 0 gt n 19
+ret false
+end
+v = ulong 0
+for i ulong n bound 20
+ch = get s add off i
+if or lt ch 48 gt ch 57
+ret false
+end
+v = add mul v 10 ulong sub ch 48
+end
+put dst 0 v
+ret true
+end
+
+note Fail-closed bind/endpoint IPv4 safety policy:
+note   - STRICTLY REFUSES 0.0.0.0 wildcard and 255.255.255.255 broadcast
+note   - STRICTLY REFUSES .0 network and .255 broadcast host octets
+note   - ALLOWS 127.0.0.1 loopback OR explicit private/LAN unicast:
+note       10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16
+fn ul_ip_is_safe_unicast ipv4 ulong to bool
+if eq ipv4 0
+ret false
+end
+if eq ipv4 4294967295
+ret false
+end
+if eq ipv4 OMTN_IPV4_LOOPBACK
+ret true
+end
+o0 = and shr ipv4 24 255
+o1 = and shr ipv4 16 255
+o3 = and ipv4 255
+if or eq o3 0 eq o3 255
+ret false
+end
+if eq o0 10
+ret true
+end
+if and eq o0 100 and ge o1 64 le o1 127
+ret true
+end
+if and eq o0 172 and ge o1 16 le o1 31
+ret true
+end
+if and eq o0 192 eq o1 168
+ret true
+end
+ret false
+end
+
+fn ul_parse_ipv4_prefix s view uchar * n ulong oct edit ulong 4 to ulong
+oi = ulong 0
+acc = ulong 0
+digs = ulong 0
+for i ulong n bound 64
+ch = get s i
+if eq ch 58
+if or or ne oi 3 eq digs 0 gt acc 255
+ret 0
+end
+put oct 3 acc
+ret i
+end
+if eq ch 46
+if or or ge oi 3 eq digs 0 gt acc 255
+ret 0
+end
+put oct oi acc
+oi = add oi 1
+acc = ulong 0
+digs = ulong 0
+else
+if or lt ch 48 gt ch 57
+ret 0
+end
+acc = add mul acc 10 ulong sub ch 48
+digs = add digs 1
+if gt digs 3
+ret 0
+end
+end
+end
+ret 0
+end
+
+fn ul_parse_addr s view uchar * n ulong out_ip edit ulong 1 out_port edit ulong 1 allow_port0 bool to ulong
+oct = new ulong 4 0
+pv = new ulong 1 0
+colon = ul_parse_ipv4_prefix s n oct
+if eq colon 0
+ret OMTN_ERR_ARGS
+end
+if not ul_parse_u64 s add colon 1 sub sub n colon 1 pv
+ret OMTN_ERR_ARGS
+end
+port = get pv 0
+if gt port 65535
+ret OMTN_ERR_ARGS
+end
+if and not allow_port0 eq port 0
+ret OMTN_ERR_ARGS
+end
+ip = shl get oct 0 24
+ip = or ip shl get oct 1 16
+ip = or ip shl get oct 2 8
+ip = or ip get oct 3
+put out_ip 0 ip
+put out_port 0 port
+if not ul_ip_is_safe_unicast ip
+ret OMTN_ERR_WILDCARD_BIND
+end
+ret OMTN_OK
+end
+
+fn ul_is_ws ch uchar to bool
+if or eq ch 32 eq ch 9
+ret true
+end
+if or eq ch 10 eq ch 13
+ret true
+end
+ret false
+end
+
+fn ul_load_hex32 spec view uchar * slen ulong dst edit uchar 32 to bool
+buf = new uchar 256 0
+if eq slen 64
+if ul_hex_decode_32 spec 0 dst
+ret true
+end
+end
+fd = pl_open_rd part spec 0 slen
+if lt fd 0
+ret false
+end
+rn = pl_read int fd buf 0 256
+pl_close int fd
+if lt rn 64
+ret false
+end
+tot = ulong rn
+s = ulong 0
+while lt s tot bound 64
+if not ul_is_ws get buf s
+break
+end
+s = add s 1
+end
+if lt sub tot s 64
+ret false
+end
+ret ul_hex_decode_32 buf s dst
+end
+
+fn ul_parse_allow_buf fb view uchar 4096 tot ulong out_pks edit uchar 1024 out_cnt edit ulong 1 to bool
+pk = new uchar 32 0
+lh = new uchar 64 0
+cnt = ulong 0
+p = ulong 0
+while lt p tot bound 4096
+while lt p tot bound 4096
+if not ul_is_ws get fb p
+break
+end
+p = add p 1
+end
+if ge p tot
+break
+end
+if eq get fb p 35
+while lt p tot bound 4096
+if eq get fb p 10
+break
+end
+p = add p 1
+end
+continue
+end
+if lt sub tot p 64
+ret false
+end
+for j ulong 64
+put lh j get fb add p j
+end
+if not ul_hex_decode_32 lh 0 pk
+ret false
+end
+if ge cnt OMTN_ALLOW_CAP
+ret false
+end
+base = mul cnt 32
+for j ulong 32
+put out_pks add base j get pk j
+end
+cnt = add cnt 1
+p = add p 64
+while lt p tot bound 4096
+if eq get fb p 10
+break
+end
+p = add p 1
+end
+end
+put out_cnt 0 cnt
+ret gt cnt 0
+end
+
+fn ul_load_allowlist spec view uchar * slen ulong out_pks edit uchar 1024 out_cnt edit ulong 1 to bool
+pk = new uchar 32 0
+fb = new uchar 4096 0
+put out_cnt 0 0
+if eq slen 64
+if ul_hex_decode_32 spec 0 pk
+for i ulong 32
+put out_pks i get pk i
+end
+put out_cnt 0 1
+ret true
+end
+end
+fd = pl_open_rd part spec 0 slen
+if lt fd 0
+ret false
+end
+rn = pl_read int fd fb 0 4096
+pl_close int fd
+if le rn 0
+ret false
+end
+ret ul_parse_allow_buf fb ulong rn out_pks out_cnt
+end
+
+fn ul_write_all_fd fd int buf view uchar * off ulong n ulong to bool
+done = ulong 0
+while lt done n bound 9223372036854775807
+w = pl_write fd buf add off done sub n done
+if eq w -4
+continue
+end
+if le w 0
+ret false
+end
+done = add done ulong w
+end
+ret true
+end
+
+fn ul_print_ipv4 ip ulong to void
+ul_put_u64 and shr ip 24 255
+ul_putc 46
+ul_put_u64 and shr ip 16 255
+ul_putc 46
+ul_put_u64 and shr ip 8 255
+ul_putc 46
+ul_put_u64 and ip 255
+end

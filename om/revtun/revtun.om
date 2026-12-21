@@ -1,0 +1,1654 @@
+note SPDX-License-Identifier: Apache-2.0
+note om/revtun/revtun.om: Pure seeded OM-2 reverse-multiplexed OMTN01 TCP tunnel (Option A VPS front door).
+note Zero C, zero libc, zero heap, bounded static tables, mutual Ed25519 + X25519 + ChaCha20-Poly1305.
+note Subcommands:
+note   omega-revtun keygen <prefix>
+note   omega-revtun selftest
+note   omega-revtun vps <bind_ip:port> --key <vps.key> --allow-peer <home.pub> --fwd <local:target> [--fwd ...]
+note   omega-revtun home <vps_ip:port> --key <home.key> --allow-peer <vps.pub> --allow-port <p1,p2,...>
+
+const RT_MAX_STREAMS ulong 128
+const RT_MAX_FWD ulong 8
+const RT_MAX_ALLOW_PORTS ulong 16
+const RT_MAX_CHUNK ulong 16384
+const RT_STRM_TX_CAP ulong 32768
+const RT_TOT_TX_BUF ulong 4194304
+const RT_CTL_CAP ulong 256
+const RT_MAX_PFD ulong 144
+const RT_PFD_BYTES ulong 1152
+
+const RT_ST_FREE ulong 0
+const RT_ST_CONNECTING ulong 1
+const RT_ST_OPEN ulong 2
+
+const RT_F_PING ulong 8
+const RT_F_PONG ulong 9
+
+const RT_MSG_DW int 64
+const RT_MSG_PEEK_DW int 66
+const RT_MSG_DW_NS int 16448
+
+const RT_POLL_NS long 200000000
+const RT_PING_NS ulong 15000000000
+const RT_IDLE_NS ulong 45000000000
+const RT_CONN_TMO_NS ulong 5000000000
+
+const RT_ROLE_HOME ulong 0
+const RT_ROLE_VPS ulong 1
+
+text rt_usage "usage:\n  omega-revtun keygen <prefix>\n  omega-revtun selftest\n  omega-revtun vps <bind_ip:port> --key <vps.key> --allow-peer <home.pub> --fwd <local:target> [--fwd ...]\n  omega-revtun home <vps_ip:port> --key <home.key> --allow-peer <vps.pub> --allow-port <p1,p2,...>\n"
+text rt_c_kgen "keygen"
+text rt_c_self "selftest"
+text rt_c_vps "vps"
+text rt_c_home "home"
+text rt_f_key "--key"
+text rt_f_apeer "--allow-peer"
+text rt_f_fwd "--fwd"
+text rt_f_aport "--allow-port"
+text rt_ext_key ".key"
+text rt_ext_pub ".pub"
+text rt_kgen_ok "OMEGA-REVTUN KEYGEN OK pub="
+text rt_kgen_err "omega-revtun: keygen failed\n"
+text rt_self_ok "OMEGA-REVTUN SELFTEST PASS x25519=rfc7748 ed25519=rfc8032 aead=rfc8439 ssrf=strict peer_allowlist=strict\n"
+text rt_self_fail "OMEGA-REVTUN SELFTEST FAIL\n"
+text rt_vps_l1 "OMEGA-REVTUN VPS LISTEN ip="
+text rt_vps_l2 " port="
+text rt_vps_l3 " fwds="
+text rt_vps_l4 " pub="
+text rt_vps_up "OMEGA-REVTUN VPS CARRIER UP\n"
+text rt_vps_dn "OMEGA-REVTUN VPS CARRIER DOWN\n"
+text rt_vps_rej "OMEGA-REVTUN VPS PEER REJECTED rc="
+text rt_home_l1 "OMEGA-REVTUN HOME TARGET ip="
+text rt_home_l2 " allow_ports="
+text rt_home_up "OMEGA-REVTUN HOME CARRIER UP\n"
+text rt_home_dn "OMEGA-REVTUN HOME CARRIER DOWN\n"
+text rt_err_pre "omega-revtun: FAIL code="
+text rt_rfc_a "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
+text rt_rfc_b "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
+text rt_rfc_ss "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+text rt_self_msg "omega-revtun-ed25519-kat"
+text rt_self_aad "OMTN01-SELFTEST"
+
+global rt_role ulong 1
+global rt_cfd int 1
+global rt_lfd int 1
+global rt_next_sid ulong 1
+global rt_rr_slot ulong 1
+global rt_last_rx_ns ulong 1
+global rt_last_tx_ns ulong 1
+global rt_last_ping_ns ulong 1
+
+global rt_fwd_cnt ulong 1
+global rt_fwd_lport ulong 8
+global rt_fwd_tport ulong 8
+global rt_fwd_fd int 8
+
+global rt_aport_cnt ulong 1
+global rt_aport_list ulong 16
+
+global rt_st ulong 128
+global rt_fd int 128
+global rt_sid ulong 128
+global rt_in_eof ulong 128
+global rt_out_eof ulong 128
+global rt_out_shut ulong 128
+global rt_tx_pos ulong 128
+global rt_tx_len ulong 128
+global rt_t0_ns ulong 128
+global rt_tx_buf uchar 4194304
+
+global rt_crx_buf uchar 32816
+global rt_crx_pos ulong 1
+global rt_crx_need ulong 1
+global rt_ctx_buf uchar 32816
+global rt_ctx_pos ulong 1
+global rt_ctx_len ulong 1
+
+global rt_ctl_head ulong 1
+global rt_ctl_tail ulong 1
+global rt_ctl_cnt ulong 1
+global rt_ctl_ft ulong 256
+global rt_ctl_sid ulong 256
+global rt_ctl_aux ulong 256
+
+global rt_pfd uchar 1152
+global rt_pfd_kind ulong 144
+global rt_pfd_idx ulong 144
+
+global rt_tmp_pay uchar 32768
+global rt_tmp_meta ulong 5
+global rt_tmp_kn uchar 44
+global rt_tmp_aad uchar 16
+global rt_tmp_rseq ulong 1
+global rt_tmp_ctlen ulong 1
+global rt_tmp_1 uchar 1
+global rt_tmp_arg uchar 512
+global rt_tmp_sa uchar 16
+global rt_opt_dummy uchar 4
+
+note ---- byte & socket helpers ----
+
+fn rt_u16_be buf view uchar * o ulong to ulong
+  b0 = ulong get buf o
+  b1 = ulong get buf add o 1
+  ret or shl b0 8 b1
+end
+
+fn rt_put_u16_be buf edit uchar * o ulong v ulong to void
+  put buf o uchar and shr v 8 255
+  put buf add o 1 uchar and v 255
+end
+
+fn rt_pfd_rev idx ulong to ulong
+  off = add mul idx 8 6
+  ret or ulong get rt_pfd off shl ulong get rt_pfd add off 1 8
+end
+
+fn rt_pfd_add np ulong fd int ev ulong kind ulong idx ulong to ulong
+  off = mul np 8
+  ufd = ulong and long fd 4294967295
+  put rt_pfd off uchar and ufd 255
+  put rt_pfd add off 1 uchar and shr ufd 8 255
+  put rt_pfd add off 2 uchar and shr ufd 16 255
+  put rt_pfd add off 3 uchar and shr ufd 24 255
+  put rt_pfd add off 4 uchar and ev 255
+  put rt_pfd add off 5 uchar and shr ev 8 255
+  put rt_pfd add off 6 0
+  put rt_pfd add off 7 0
+  put rt_pfd_kind np kind
+  put rt_pfd_idx np idx
+  ret add np 1
+end
+
+fn rt_recv_nb fd int buf edit uchar * off ulong n ulong to long
+  if eq n 0
+    ret 0
+  end
+  while true bound 16
+    r = recv fd buf off n RT_MSG_DW
+    if eq r -4
+      continue
+    end
+    ret r
+  end
+  ret -5
+end
+
+fn rt_send_nb fd int buf view uchar * off ulong n ulong to long
+  if eq n 0
+    ret 0
+  end
+  while true bound 16
+    r = send fd buf off n RT_MSG_DW_NS
+    if eq r -4
+      continue
+    end
+    ret r
+  end
+  ret -5
+end
+
+fn rt_peek_nb fd int to long
+  b1 = new uchar 1 0
+  while true bound 8
+    r = recv fd b1 0 1 RT_MSG_PEEK_DW
+    if eq r -4
+      continue
+    end
+    ret r
+  end
+  ret -5
+end
+
+fn rt_tcp_listen_any ipv4 ulong port ulong to long
+  fd = socknew 2 2049 0
+  if lt fd 0
+    ret fd
+  end
+  put pl_opt 0 1
+  put pl_opt 1 0
+  put pl_opt 2 0
+  put pl_opt 3 0
+  ign = sockopt int fd 1 2 pl_opt 0 4
+  ign2 = sockopt int fd 1 15 pl_opt 0 4
+  ign3 = sockopt int fd 6 1 pl_opt 0 4
+  pl_fill_sa ipv4 port
+  br = bind int fd pl_sa 0 16
+  if ne br 0
+    ign4 = fclose int fd
+    ret br
+  end
+  lr = listen int fd 4096
+  if ne lr 0
+    ign5 = fclose int fd
+    ret lr
+  end
+  ret fd
+end
+
+fn rt_tcp_connect_any ipv4 ulong port ulong to long
+  if or eq ipv4 0 eq ipv4 4294967295
+    ret -12
+  end
+  fd = socknew 2 1 0
+  if lt fd 0
+    ret fd
+  end
+  put pl_opt 0 1
+  put pl_opt 1 0
+  put pl_opt 2 0
+  put pl_opt 3 0
+  ign = sockopt int fd 6 1 pl_opt 0 4
+  ign2 = sockopt int fd 1 9 pl_opt 0 4
+  pl_fill_sa ipv4 port
+  cr = connect int fd pl_sa 0 16
+  if ne cr 0
+    ign3 = fclose int fd
+    ret cr
+  end
+  ret fd
+end
+
+note ---- CLI parsing ----
+
+fn rt_arg_eq idx ulong want view uchar * to bool
+  argb = new uchar 512 0
+  n = pl_arg idx argb
+  if lt n 0
+    ret false
+  end
+  ret ul_streq argb ulong n want
+end
+
+fn rt_join_suf base view uchar * blen ulong suf view uchar * dst edit uchar 4096 to ulong
+  sl = len suf
+  if gt add blen sl 4090
+    ret 0
+  end
+  for i ulong blen bound 4096
+    put dst i get base i
+  end
+  for i ulong sl bound 32
+    put dst add blen i get suf i
+  end
+  ret add blen sl
+end
+
+fn rt_parse_addr s view uchar * n ulong out_ip edit ulong 1 out_port edit ulong 1 allow_zero_ip bool to bool
+  oct = new ulong 4 0
+  pv = new ulong 1 0
+  colon = ul_parse_ipv4_prefix s n oct
+  if eq colon 0
+    ret false
+  end
+  if not ul_parse_u64 s add colon 1 sub sub n colon 1 pv
+    ret false
+  end
+  port = get pv 0
+  if or eq port 0 gt port 65535
+    ret false
+  end
+  ip = shl get oct 0 24
+  ip = or ip shl get oct 1 16
+  ip = or ip shl get oct 2 8
+  ip = or ip get oct 3
+  if eq ip 4294967295
+    ret false
+  end
+  if and not allow_zero_ip eq ip 0
+    ret false
+  end
+  put out_ip 0 ip
+  put out_port 0 port
+  ret true
+end
+
+fn rt_parse_fwd s view uchar * n ulong to bool
+  cnt = get rt_fwd_cnt 0
+  if ge cnt RT_MAX_FWD
+    ret false
+  end
+  col = ul_find_char s 0 n 58
+  if le col 0
+    ret false
+  end
+  if ge ulong add col 1 n
+    ret false
+  end
+  lp = new ulong 1 0
+  tp = new ulong 1 0
+  if not ul_parse_u64 s 0 ulong col lp
+    ret false
+  end
+  if not ul_parse_u64 s ulong add col 1 sub n ulong add col 1 tp
+    ret false
+  end
+  lport = get lp 0
+  tport = get tp 0
+  if or eq lport 0 gt lport 65535
+    ret false
+  end
+  if or eq tport 0 gt tport 65535
+    ret false
+  end
+  put rt_fwd_lport cnt lport
+  put rt_fwd_tport cnt tport
+  put rt_fwd_cnt 0 add cnt 1
+  ret true
+end
+
+fn rt_parse_allow_ports s view uchar * n ulong to bool
+  pv = new ulong 1 0
+  p = ulong 0
+  while lt p n bound 512
+    st = p
+    while lt p n bound 512
+      if eq get s p 44
+        break
+      end
+      p = add p 1
+    end
+    pl = sub p st
+    if eq pl 0
+      ret false
+    end
+    if not ul_parse_u64 s st pl pv
+      ret false
+    end
+    port = get pv 0
+    if or eq port 0 gt port 65535
+      ret false
+    end
+    cnt = get rt_aport_cnt 0
+    if ge cnt RT_MAX_ALLOW_PORTS
+      ret false
+    end
+    put rt_aport_list cnt port
+    put rt_aport_cnt 0 add cnt 1
+    if lt p n
+      p = add p 1
+    end
+  end
+  ret gt get rt_aport_cnt 0 0
+end
+
+fn rt_port_allowed port ulong to bool
+  if or eq port 0 gt port 65535
+    ret false
+  end
+  cnt = get rt_aport_cnt 0
+  for i ulong cnt bound 16
+    if eq get rt_aport_list i port
+      ret true
+    end
+  end
+  ret false
+end
+
+note ---- keygen & selftest ----
+
+fn rt_write_hex_file path view uchar * data view uchar 32 mode int to bool
+  hbuf = new uchar 65 0
+  ul_hex_encode_32 data part hbuf 0 64
+  put hbuf 64 10
+  fd = pl_open_wr path mode
+  if lt fd 0
+    for i ulong 65
+      put hbuf i 0
+    end
+    ret false
+  end
+  ok = ul_write_all_fd int fd hbuf 0 65
+  pl_close int fd
+  for i ulong 65
+    put hbuf i 0
+  end
+  ret ok
+end
+
+fn rt_do_keygen prefix view uchar * plen ulong to int
+  sd = new uchar 32 0
+  pk = new uchar 32 0
+  path = new uchar 4096 0
+  if or eq plen 0 gt plen 4000
+    ul_eputs rt_kgen_err
+    ret 2
+  end
+  if ne pl_random sd 0 32 32
+    ul_eputs rt_kgen_err
+    ret 3
+  end
+  ues_pubkey sd pk
+  kl = rt_join_suf prefix plen rt_ext_key path
+  ok1 = rt_write_hex_file part path 0 kl sd 384
+  for i ulong 32
+    put sd i 0
+  end
+  if not ok1
+    ul_eputs rt_kgen_err
+    ret 3
+  end
+  pl = rt_join_suf prefix plen rt_ext_pub path
+  if not rt_write_hex_file part path 0 pl pk 420
+    ul_eputs rt_kgen_err
+    ret 3
+  end
+  ul_puts rt_kgen_ok
+  ul_put_hex pk 0 32
+  ul_puts ul_nl
+  ul_flush 1
+  ret 0
+end
+
+fn rt_self_x25519 to bool
+  ka = new uchar 32 0
+  kb = new uchar 32 0
+  pa = new uchar 32 0
+  pb = new uchar 32 0
+  s1 = new uchar 32 0
+  s2 = new uchar 32 0
+  want = new uchar 32 0
+  if not ul_hex_decode_32 rt_rfc_a 0 ka
+    ret false
+  end
+  if not ul_hex_decode_32 rt_rfc_b 0 kb
+    ret false
+  end
+  if not ul_hex_decode_32 rt_rfc_ss 0 want
+    ret false
+  end
+  if ne x25519_base ka pa 1
+    ret false
+  end
+  if ne x25519_base kb pb 1
+    ret false
+  end
+  if ne x25519_scalarmult ka pb s1 1
+    ret false
+  end
+  if ne x25519_scalarmult kb pa s2 1
+    ret false
+  end
+  for i ulong 32
+    if or ne get s1 i get want i ne get s2 i get want i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn rt_self_ed25519 to bool
+  sd = new uchar 32 0
+  pk = new uchar 32 0
+  bad_pk = new uchar 32 0
+  sig = new uchar 64 0
+  for i ulong 32
+    put sd i uchar add 17 i
+  end
+  ues_pubkey sd pk
+  for i ulong 32
+    put bad_pk i get pk i
+  end
+  put bad_pk 0 xor get bad_pk 0 uchar 1
+  tn_set_my_seed sd
+  if not tn_ed_sign_my rt_self_msg len rt_self_msg sig
+    ret false
+  end
+  if not tn_ed_verify_pk pk rt_self_msg len rt_self_msg sig
+    ret false
+  end
+  put sig 10 xor get sig 10 uchar 1
+  if tn_ed_verify_pk pk rt_self_msg len rt_self_msg sig
+    ret false
+  end
+  put tn_allow_open 0 0
+  put tn_allow_cnt 0 0
+  if not tn_allow_add_pk pk
+    ret false
+  end
+  if not tn_allow_contains pk
+    ret false
+  end
+  if tn_allow_contains bad_pk
+    ret false
+  end
+  ret true
+end
+
+fn rt_self_aead to bool
+  kn = new uchar 44 0
+  buf = new uchar 64 0
+  for i ulong 44
+    put kn i uchar add 3 i
+  end
+  for i ulong 16
+    put buf i uchar add 65 i
+  end
+  if ne aead_chacha_seal kn rt_self_aad part buf 0 32 0
+    ret false
+  end
+  if ne aead_chacha_open kn rt_self_aad part buf 0 32 0
+    ret false
+  end
+  for i ulong 16
+    if ne get buf i uchar add 65 i
+      ret false
+    end
+  end
+  if ne aead_chacha_seal kn rt_self_aad part buf 0 32 0
+    ret false
+  end
+  put buf 5 xor get buf 5 uchar 1
+  if eq aead_chacha_open kn rt_self_aad part buf 0 32 0
+    ret false
+  end
+  ret true
+end
+
+fn rt_do_selftest to int
+  if not rt_self_x25519
+    ul_eputs rt_self_fail
+    ret 1
+  end
+  if not rt_self_ed25519
+    ul_eputs rt_self_fail
+    ret 1
+  end
+  if not rt_self_aead
+    ul_eputs rt_self_fail
+    ret 1
+  end
+  put rt_aport_cnt 0 2
+  put rt_aport_list 0 4446
+  put rt_aport_list 1 4448
+  if not rt_port_allowed 4446
+    ul_eputs rt_self_fail
+    ret 1
+  end
+  if rt_port_allowed 22
+    ul_eputs rt_self_fail
+    ret 1
+  end
+  ul_puts rt_self_ok
+  ul_flush 1
+  ret 0
+end
+
+note ---- stream & control queue management ----
+
+fn rt_ctl_reset to void
+  put rt_ctl_head 0 0
+  put rt_ctl_tail 0 0
+  put rt_ctl_cnt 0 0
+end
+
+fn rt_ctl_push ft ulong sid ulong aux ulong to bool
+  cnt = get rt_ctl_cnt 0
+  if ge cnt RT_CTL_CAP
+    ret false
+  end
+  t = get rt_ctl_tail 0
+  put rt_ctl_ft t ft
+  put rt_ctl_sid t sid
+  put rt_ctl_aux t aux
+  nt = add t 1
+  if ge nt RT_CTL_CAP
+    nt = ulong 0
+  end
+  put rt_ctl_tail 0 nt
+  put rt_ctl_cnt 0 add cnt 1
+  ret true
+end
+
+fn rt_strm_free s ulong to void
+  fd = get rt_fd s
+  if ge fd 0
+    pl_close fd
+  end
+  put rt_st s RT_ST_FREE
+  put rt_fd s -1
+  put rt_sid s 0
+  put rt_in_eof s 0
+  put rt_out_eof s 0
+  put rt_out_shut s 0
+  put rt_tx_pos s 0
+  put rt_tx_len s 0
+  put rt_t0_ns s 0
+end
+
+fn rt_streams_reset to void
+  for s ulong RT_MAX_STREAMS
+    rt_strm_free s
+  end
+  put rt_crx_pos 0 0
+  put rt_crx_need 0 TN_HDR_LEN
+  put rt_ctx_pos 0 0
+  put rt_ctx_len 0 0
+  rt_ctl_reset
+end
+
+fn rt_find_sid sid ulong to long
+  for s ulong RT_MAX_STREAMS
+    if and ne get rt_st s RT_ST_FREE eq get rt_sid s sid
+      ret long s
+    end
+  end
+  ret -1
+end
+
+fn rt_alloc_slot to long
+  for s ulong RT_MAX_STREAMS
+    if eq get rt_st s RT_ST_FREE
+      ret long s
+    end
+  end
+  ret -1
+end
+
+fn rt_alloc_sid to ulong
+  cur = get rt_next_sid 0
+  for tries ulong 65535
+    cur = add cur 1
+    if or eq cur 0 gt cur 65535
+      cur = ulong 1
+    end
+    if lt rt_find_sid cur 0
+      put rt_next_sid 0 cur
+      ret cur
+    end
+  end
+  ret 0
+end
+
+fn rt_carrier_close to void
+  cfd = get rt_cfd 0
+  if ge cfd 0
+    pl_close cfd
+  end
+  put rt_cfd 0 -1
+  rt_streams_reset
+  tn_sess_zero
+end
+
+note ---- non-blocking OMTN01 carrier TX/RX ----
+
+fn rt_ctx_flush now ulong to bool
+  cfd = get rt_cfd 0
+  if lt cfd 0
+    ret false
+  end
+  pos = get rt_ctx_pos 0
+  ln = get rt_ctx_len 0
+  if ge pos ln
+    ret true
+  end
+  w = long -5
+  while true bound 16
+    rw = send cfd rt_ctx_buf pos sub ln pos RT_MSG_DW_NS
+    if eq rw -4
+      continue
+    end
+    w = rw
+    break
+  end
+  if gt w 0
+    np = add pos ulong w
+    put rt_ctx_pos 0 np
+    put rt_last_tx_ns 0 now
+    if ge np ln
+      put rt_ctx_pos 0 0
+      put rt_ctx_len 0 0
+    end
+    ret true
+  end
+  if eq w -11
+    ret true
+  end
+  ret false
+end
+
+fn rt_seal_copy_ctx frame view uchar 32816 tot ulong to void
+  for i ulong tot bound 32816
+    put rt_ctx_buf i get frame i
+  end
+end
+
+fn rt_seal_copy_pay frame edit uchar 32816 plen ulong to void
+  for i ulong plen bound 16384
+    put frame add 24 i get rt_tmp_pay i
+  end
+end
+
+fn rt_seal_aead frame edit uchar 32816 seq ulong ct_len ulong to bool
+  kn = new uchar 44 0
+  aad = new uchar 16 0
+  tn_build_kn true seq kn
+  for i ulong 16
+    put aad i get frame i
+  end
+  rc = aead_chacha_seal kn aad part frame 16 ct_len
+  for i ulong 44
+    put kn i 0
+  end
+  ret eq rc 0
+end
+
+fn rt_seal_from_tmp ft ulong sid ulong aux ulong plen ulong to bool
+  if gt plen RT_MAX_CHUNK
+    ret false
+  end
+  seq = get tn_tx_seq 0
+  if ge seq 4294967295
+    ret false
+  end
+  frame = new uchar 32816 0
+  ct_len = add add TN_INNER_HDR plen 16
+  tn_write_hdr frame TN_MT_ENC and seq 4294967295 ct_len
+  ul_put_u64le frame 16 tn_pack_ih_sid ft sid aux
+  rt_seal_copy_pay frame plen
+  if not rt_seal_aead frame seq ct_len
+    ret false
+  end
+  tot = add TN_HDR_LEN ct_len
+  rt_seal_copy_ctx frame tot
+  put tn_tx_seq 0 add seq 1
+  put rt_ctx_pos 0 0
+  put rt_ctx_len 0 tot
+  ret rt_ctx_flush pl_monons
+end
+
+fn rt_drain_ctl now ulong to bool
+  while and eq get rt_ctx_len 0 0 gt get rt_ctl_cnt 0 0 bound 256
+    h = get rt_ctl_head 0
+    ft = get rt_ctl_ft h
+    sid = get rt_ctl_sid h
+    aux = get rt_ctl_aux h
+    nh = add h 1
+    if ge nh RT_CTL_CAP
+      nh = ulong 0
+    end
+    put rt_ctl_head 0 nh
+    put rt_ctl_cnt 0 sub get rt_ctl_cnt 0 1
+    if eq ft TN_F_OPEN
+      put rt_tmp_pay 0 uchar and shr aux 8 255
+      put rt_tmp_pay 1 uchar and aux 255
+      if not rt_seal_from_tmp ft sid 0 2
+        ret false
+      end
+    else
+      if not rt_seal_from_tmp ft sid aux 0
+        ret false
+      end
+    end
+  end
+  ret true
+end
+
+fn rt_strm_flush_tx s ulong to void
+  fd = get rt_fd s
+  pos = get rt_tx_pos s
+  ln = get rt_tx_len s
+  if lt pos ln
+    base = mul s RT_STRM_TX_CAP
+    w = long -5
+    while true bound 16
+      rw = send fd rt_tx_buf add base pos sub ln pos RT_MSG_DW_NS
+      if eq rw -4
+        continue
+      end
+      w = rw
+      break
+    end
+    if gt w 0
+      np = add pos ulong w
+      put rt_tx_pos s np
+      if ge np ln
+        put rt_tx_pos s 0
+        put rt_tx_len s 0
+      end
+    else
+      if ne w -11
+        sid = get rt_sid s
+        ign = rt_ctl_push TN_F_CLOSE sid 0
+        rt_strm_free s
+        ret
+      end
+    end
+  end
+  if and eq get rt_tx_len s 0 eq get rt_out_eof s 1
+    if eq get rt_out_shut s 0
+      pl_shutdown_wr get rt_fd s
+      put rt_out_shut s 1
+    end
+    if eq get rt_in_eof s 1
+      rt_strm_free s
+    end
+  end
+end
+
+fn rt_strm_append_tx s ulong plen ulong to bool
+  if eq plen 0
+    ret true
+  end
+  pos = get rt_tx_pos s
+  ln = get rt_tx_len s
+  if eq pos ln
+    pos = ulong 0
+    ln = ulong 0
+    put rt_tx_pos s 0
+    put rt_tx_len s 0
+  end
+  base = mul s RT_STRM_TX_CAP
+  if and gt pos 0 gt add ln plen RT_STRM_TX_CAP
+    remn = sub ln pos
+    for i ulong remn bound 32768
+      put rt_tx_buf add base i get rt_tx_buf add base add pos i
+    end
+    pos = ulong 0
+    ln = remn
+    put rt_tx_pos s 0
+    put rt_tx_len s remn
+  end
+  if gt add ln plen RT_STRM_TX_CAP
+    ret false
+  end
+  for i ulong plen bound 16384
+    put rt_tx_buf add base add ln i get rt_tmp_pay i
+  end
+  put rt_tx_len s add ln plen
+  rt_strm_flush_tx s
+  ret true
+end
+
+fn rt_handle_frame ft ulong sid ulong aux ulong plen ulong now ulong to bool
+  if eq ft RT_F_PING
+    ign = rt_ctl_push RT_F_PONG sid aux
+    ret true
+  end
+  if eq ft RT_F_PONG
+    ret true
+  end
+  if eq ft TN_F_OPEN
+    if ne get rt_role 0 RT_ROLE_HOME
+      ret true
+    end
+    if or eq sid 0 ne plen 2
+      ign = rt_ctl_push TN_F_OPEN_ERR sid 0
+      ret true
+    end
+    if ge rt_find_sid sid 0
+      ign = rt_ctl_push TN_F_OPEN_ERR sid 0
+      ret true
+    end
+    tport = or shl ulong get rt_tmp_pay 0 8 ulong get rt_tmp_pay 1
+    if not rt_port_allowed tport
+      ign = rt_ctl_push TN_F_OPEN_ERR sid 0
+      ret true
+    end
+    slot = rt_alloc_slot
+    if lt slot 0
+      ign = rt_ctl_push TN_F_OPEN_ERR sid 0
+      ret true
+    end
+    bfd = pl_tcp_connect_nb OMTN_IPV4_LOOPBACK tport
+    if lt bfd 0
+      ign = rt_ctl_push TN_F_OPEN_ERR sid 0
+      ret true
+    end
+    s = ulong slot
+    put rt_opt_dummy 0 1
+    ign_nd = sockopt int bfd 6 1 rt_opt_dummy 0 4
+    put rt_st s RT_ST_CONNECTING
+    put rt_fd s int bfd
+    put rt_sid s sid
+    put rt_in_eof s 0
+    put rt_out_eof s 0
+    put rt_out_shut s 0
+    put rt_tx_pos s 0
+    put rt_tx_len s 0
+    put rt_t0_ns s now
+    ret true
+  end
+  sl = rt_find_sid sid
+  if lt sl 0
+    ret true
+  end
+  s = ulong sl
+  if eq ft TN_F_OPEN_OK
+    if and eq get rt_role 0 RT_ROLE_VPS eq get rt_st s RT_ST_CONNECTING
+      put rt_st s RT_ST_OPEN
+    end
+    ret true
+  end
+  if eq ft TN_F_OPEN_ERR
+    rt_strm_free s
+    ret true
+  end
+  if eq ft TN_F_DATA
+    if eq get rt_st s RT_ST_CONNECTING
+      put rt_st s RT_ST_OPEN
+    end
+    if not rt_strm_append_tx s plen
+      ign = rt_ctl_push TN_F_CLOSE sid 0
+      rt_strm_free s
+    end
+    ret true
+  end
+  if eq ft TN_F_EOF
+    put rt_out_eof s 1
+    if eq get rt_tx_len s 0
+      if eq get rt_out_shut s 0
+        pl_shutdown_wr get rt_fd s
+        put rt_out_shut s 1
+      end
+      if eq get rt_in_eof s 1
+        rt_strm_free s
+      end
+    end
+    ret true
+  end
+  if eq ft TN_F_CLOSE
+    rt_strm_free s
+    ret true
+  end
+  ret false
+end
+
+
+fn rt_crx_check_hdr to bool
+  frame = new uchar 16 0
+  rseq = new ulong 1 0
+  ctlen = new ulong 1 0
+  for i ulong TN_HDR_LEN
+    put frame i get rt_crx_buf i
+  end
+  if not tn_check_hdr frame TN_MT_ENC rseq ctlen
+    ret false
+  end
+  cl = get ctlen 0
+  if or lt cl add TN_INNER_HDR 16 gt cl TN_MAX_CT
+    ret false
+  end
+  exp = get tn_rx_seq 0
+  if ge exp 4294967295
+    ret false
+  end
+  if ne get rseq 0 and exp 4294967295
+    ret false
+  end
+  put rt_crx_need 0 add TN_HDR_LEN cl
+  ret true
+end
+
+fn rt_crx_aead_open frame edit uchar 32816 exp ulong cl ulong to bool
+  kn = new uchar 44 0
+  aad = new uchar 16 0
+  tn_build_kn false exp kn
+  for i ulong 16
+    put aad i get frame i
+  end
+  rc = aead_chacha_open kn aad part frame 16 cl
+  for i ulong 44
+    put kn i 0
+  end
+  ret eq rc 0
+end
+
+fn rt_crx_stage_pay pay view uchar 32768 plen ulong to void
+  for i ulong plen bound 16384
+    put rt_tmp_pay i get pay i
+  end
+end
+
+fn rt_crx_open_one need ulong now ulong to bool
+  frame = new uchar 32816 0
+  meta = new ulong 5 0
+  pay = new uchar 32768 0
+  cl = sub need TN_HDR_LEN
+  for i ulong need bound 32816
+    put frame i get rt_crx_buf i
+  end
+  exp = get tn_rx_seq 0
+  if not rt_crx_aead_open frame exp cl
+    ret false
+  end
+  tn_unpack_inner frame cl meta pay
+  put tn_rx_seq 0 add exp 1
+  put rt_crx_pos 0 0
+  put rt_crx_need 0 TN_HDR_LEN
+  plen = get meta 4
+  if gt plen RT_MAX_CHUNK
+    ret false
+  end
+  rt_crx_stage_pay pay plen
+  ret rt_handle_frame get meta 0 get meta 2 get meta 3 plen now
+end
+
+fn rt_crx_step now ulong to bool
+  cfd = get rt_cfd 0
+  if lt cfd 0
+    ret false
+  end
+  for iter ulong 16
+    pos = get rt_crx_pos 0
+    need = get rt_crx_need 0
+    if lt pos need
+      r = long -5
+      while true bound 16
+        rr = recv cfd rt_crx_buf pos sub need pos RT_MSG_DW
+        if eq rr -4
+          continue
+        end
+        r = rr
+        break
+      end
+      if gt r 0
+        pos = add pos ulong r
+        put rt_crx_pos 0 pos
+        put rt_last_rx_ns 0 now
+      else
+        if eq r -11
+          ret true
+        end
+        ret false
+      end
+    end
+    if lt pos need
+      ret true
+    end
+    if eq need TN_HDR_LEN
+      if not rt_crx_check_hdr
+        ret false
+      end
+    else
+      if not rt_crx_open_one need now
+        ret false
+      end
+    end
+  end
+  ret true
+end
+
+fn rt_pump_local_in now ulong to bool
+  if ne get rt_ctx_len 0 0
+    ret true
+  end
+  if gt get rt_ctl_cnt 0 0
+    if not rt_drain_ctl now
+      ret false
+    end
+    if ne get rt_ctx_len 0 0
+      ret true
+    end
+  end
+  rr = get rt_rr_slot 0
+  for k ulong RT_MAX_STREAMS
+    s = rem add rr k RT_MAX_STREAMS
+    if and eq get rt_st s RT_ST_OPEN eq get rt_in_eof s 0
+      fd = get rt_fd s
+      rn = long -5
+      while true bound 16
+        rrv = recv fd rt_tmp_pay 0 RT_MAX_CHUNK RT_MSG_DW
+        if eq rrv -4
+          continue
+        end
+        rn = rrv
+        break
+      end
+      if gt rn 0
+        sid = get rt_sid s
+        put rt_rr_slot 0 rem add s 1 RT_MAX_STREAMS
+        if not rt_seal_from_tmp TN_F_DATA sid 0 ulong rn
+          ret false
+        end
+        ret true
+      end
+      if eq rn 0
+        put rt_in_eof s 1
+        sid = get rt_sid s
+        ign = rt_ctl_push TN_F_EOF sid 0
+        if and eq get rt_out_eof s 1 eq get rt_tx_len s 0
+          rt_strm_free s
+        end
+      else
+        if ne rn -11
+          sid = get rt_sid s
+          ign = rt_ctl_push TN_F_CLOSE sid 0
+          rt_strm_free s
+        end
+      end
+    end
+  end
+  ret rt_drain_ctl now
+end
+
+fn rt_finish_local_connect s ulong rev ulong to void
+  if ne and rev 40 0
+    sid = get rt_sid s
+    ign = rt_ctl_push TN_F_OPEN_ERR sid 0
+    rt_strm_free s
+    ret
+  end
+  pk = rt_peek_nb get rt_fd s
+  if or ge pk 0 eq pk -11
+    put rt_st s RT_ST_OPEN
+    sid = get rt_sid s
+    ign = rt_ctl_push TN_F_OPEN_OK sid 0
+  else
+    sid = get rt_sid s
+    ign = rt_ctl_push TN_F_OPEN_ERR sid 0
+    rt_strm_free s
+  end
+end
+
+fn rt_vps_accept_fwd fi ulong now ulong to void
+  lfd = get rt_fwd_fd fi
+  tport = get rt_fwd_tport fi
+  for burst ulong 16
+    cfd = pl_tcp_accept_nb lfd
+    if lt cfd 0
+      ret
+    end
+    if lt get rt_cfd 0 0
+      pl_close int cfd
+      continue
+    end
+    sl = rt_alloc_slot
+    if lt sl 0
+      pl_close int cfd
+      continue
+    end
+    sid = rt_alloc_sid
+    if eq sid 0
+      pl_close int cfd
+      continue
+    end
+    if not rt_ctl_push TN_F_OPEN sid tport
+      pl_close int cfd
+      continue
+    end
+    s = ulong sl
+    put rt_opt_dummy 0 1
+    ign_nd = sockopt int cfd 6 1 rt_opt_dummy 0 4
+    put rt_st s RT_ST_CONNECTING
+    put rt_fd s int cfd
+    put rt_sid s sid
+    put rt_in_eof s 0
+    put rt_out_eof s 0
+    put rt_out_shut s 0
+    put rt_tx_pos s 0
+    put rt_tx_len s 0
+    put rt_t0_ns s now
+  end
+end
+
+fn rt_vps_try_accept_carrier to void
+  lfd = get rt_lfd 0
+  nfd = pl_tcp_accept_nb lfd
+  if lt nfd 0
+    ret
+  end
+  pl_set_sock_opts int nfd true
+  rc = tn_handshake_server int nfd
+  if ne rc OMTN_OK
+    pl_close int nfd
+    ul_eputs rt_vps_rej
+    ul_eput_u64 rc
+    ul_eputs ul_nl
+    ret
+  end
+  if ge get rt_cfd 0 0
+    old = get rt_cfd 0
+    pl_close old
+    rt_streams_reset
+  end
+  put rt_cfd 0 int nfd
+  now = pl_monons
+  put rt_last_rx_ns 0 now
+  put rt_last_tx_ns 0 now
+  put rt_last_ping_ns 0 now
+  put rt_crx_pos 0 0
+  put rt_crx_need 0 TN_HDR_LEN
+  put rt_ctx_pos 0 0
+  put rt_ctx_len 0 0
+  rt_ctl_reset
+  ul_puts rt_vps_up
+  ul_flush 1
+end
+
+fn rt_sweep_connecting now ulong to void
+  for s ulong RT_MAX_STREAMS
+    if eq get rt_st s RT_ST_CONNECTING
+      t0 = get rt_t0_ns s
+      if and gt now t0 ge sub now t0 RT_CONN_TMO_NS
+        sid = get rt_sid s
+        if eq get rt_role 0 RT_ROLE_HOME
+          ign = rt_ctl_push TN_F_OPEN_ERR sid 0
+        else
+          ign2 = rt_ctl_push TN_F_CLOSE sid 0
+        end
+        rt_strm_free s
+      end
+    end
+  end
+end
+
+fn rt_build_pollfds to ulong
+  np = ulong 0
+  if eq get rt_role 0 RT_ROLE_VPS
+    np = rt_pfd_add np get rt_lfd 0 1 1 0
+    fc = get rt_fwd_cnt 0
+    for fi ulong fc bound 8
+      np = rt_pfd_add np get rt_fwd_fd fi 1 2 fi
+    end
+  end
+  cfd = get rt_cfd 0
+  if ge cfd 0
+    cev = ulong 1
+    if gt get rt_ctx_len 0 0
+      cev = or cev 4
+    end
+    np = rt_pfd_add np cfd cev 3 0
+  end
+  tx_free = eq get rt_ctx_len 0 0
+  for s ulong RT_MAX_STREAMS
+    st = get rt_st s
+    if ne st RT_ST_FREE
+      ev = ulong 0
+      if eq st RT_ST_CONNECTING
+        if eq get rt_role 0 RT_ROLE_HOME
+          ev = 4
+        end
+      else
+        if and and eq get rt_in_eof s 0 tx_free eq get rt_ctl_cnt 0 0
+          ev = or ev 1
+        end
+        if gt get rt_tx_len s 0
+          ev = or ev 4
+        end
+      end
+      if ne ev 0
+        np = rt_pfd_add np get rt_fd s ev 4 s
+      end
+    end
+  end
+  ret np
+end
+
+fn rt_tick_strm_ev idx ulong rev ulong to void
+  st = get rt_st idx
+  if eq st RT_ST_CONNECTING
+    if eq get rt_role 0 RT_ROLE_HOME
+      rt_finish_local_connect idx rev
+    end
+    ret
+  end
+  if eq st RT_ST_OPEN
+    if ne and rev 4 0
+      if gt get rt_tx_len idx 0
+        rt_strm_flush_tx idx
+      end
+    end
+    if eq get rt_st idx RT_ST_OPEN
+      if ne and rev 24 0
+        if eq get rt_tx_len idx 0
+          sid = get rt_sid idx
+          ign = rt_ctl_push TN_F_EOF sid 0
+          put rt_in_eof idx 1
+          if eq get rt_out_eof idx 1
+            rt_strm_free idx
+          end
+        end
+      end
+    end
+  end
+end
+
+fn rt_tick_event i ulong now ulong to bool
+  rev = rt_pfd_rev i
+  if eq rev 0
+    ret true
+  end
+  kind = get rt_pfd_kind i
+  idx = get rt_pfd_idx i
+  if eq kind 1
+    rt_vps_try_accept_carrier
+    ret true
+  end
+  if eq kind 2
+    rt_vps_accept_fwd idx now
+    ret true
+  end
+  if eq kind 3
+    if ne and rev 32 0
+      ret false
+    end
+    if ne and rev 4 0
+      if not rt_ctx_flush now
+        ret false
+      end
+    end
+    if ne and rev 1 0
+      if not rt_crx_step now
+        ret false
+      end
+    end
+    if ne and rev 24 0
+      if eq get rt_crx_pos 0 0
+        ret false
+      end
+    end
+    ret true
+  end
+  if eq kind 4
+    rt_tick_strm_ev idx rev
+  end
+  ret true
+end
+
+fn rt_tick_once to bool
+  np = rt_build_pollfds
+  pfd = new uchar 1152 0
+  pbytes = mul np 8
+  for pi ulong pbytes bound 1152
+    put pfd pi get rt_pfd pi
+  end
+  nready = pl_pollfds pfd pbytes RT_POLL_NS
+  for pi ulong pbytes bound 1152
+    put rt_pfd pi get pfd pi
+  end
+  now = pl_monons
+  if gt nready 0
+    for i ulong np bound 144
+      if not rt_tick_event i now
+        ret false
+      end
+    end
+  end
+  cfd = get rt_cfd 0
+  if ge cfd 0
+    if not rt_drain_ctl now
+      ret false
+    end
+    if not rt_pump_local_in now
+      ret false
+    end
+    if not rt_drain_ctl now
+      ret false
+    end
+    rt_sweep_connecting now
+    now = pl_monons
+    lrx = get rt_last_rx_ns 0
+    if gt now lrx
+      if ge sub now lrx RT_IDLE_NS
+        ret false
+      end
+    end
+    if eq get rt_role 0 RT_ROLE_HOME
+      lpg = get rt_last_ping_ns 0
+      if gt now lpg
+        if ge sub now lpg RT_PING_NS
+        put rt_last_ping_ns 0 now
+        ign = rt_ctl_push RT_F_PING 0 0
+          if not rt_drain_ctl now
+            ret false
+          end
+        end
+      end
+    end
+  end
+  ret true
+end
+
+fn rt_run_vps bind_ip ulong bind_port ulong to int
+  put rt_role 0 RT_ROLE_VPS
+  put rt_cfd 0 -1
+  put rt_next_sid 0 1
+  for s ulong RT_MAX_STREAMS
+    put rt_fd s -1
+  end
+  lfd = rt_tcp_listen_any bind_ip bind_port
+  if lt lfd 0
+    ret int OMTN_ERR_SOCK
+  end
+  put rt_lfd 0 int lfd
+  fc = get rt_fwd_cnt 0
+  for fi ulong fc bound 8
+    f_lfd = rt_tcp_listen_any OMTN_IPV4_LOOPBACK get rt_fwd_lport fi
+    if lt f_lfd 0
+      ret int OMTN_ERR_SOCK
+    end
+    put rt_fwd_fd fi int f_lfd
+  end
+  ul_puts rt_vps_l1
+  ul_print_ipv4 bind_ip
+  ul_puts rt_vps_l2
+  ul_put_u64 bind_port
+  ul_puts rt_vps_l3
+  ul_put_u64 fc
+  ul_puts rt_vps_l4
+  pk = new uchar 32 0
+  for z ulong 32
+    put pk z get tn_my_pk z
+  end
+  ul_put_hex pk 0 32
+  ul_puts ul_nl
+  ul_flush 1
+  while true bound 9223372036854775807
+    if not rt_tick_once
+      if ge get rt_cfd 0 0
+        rt_carrier_close
+        ul_puts rt_vps_dn
+        ul_flush 1
+      end
+    end
+  end
+  ret 0
+end
+
+fn rt_run_home vps_ip ulong vps_port ulong to int
+  put rt_role 0 RT_ROLE_HOME
+  put rt_cfd 0 -1
+  put rt_lfd 0 -1
+  for s ulong RT_MAX_STREAMS
+    put rt_fd s -1
+  end
+  ul_puts rt_home_l1
+  ul_print_ipv4 vps_ip
+  ul_puts rt_vps_l2
+  ul_put_u64 vps_port
+  ul_puts rt_home_l2
+  ul_put_u64 get rt_aport_cnt 0
+  ul_puts rt_vps_l4
+  pk = new uchar 32 0
+  for z ulong 32
+    put pk z get tn_my_pk z
+  end
+  ul_put_hex pk 0 32
+  ul_puts ul_nl
+  ul_flush 1
+  backoff_ns = ulong 1000000000
+  while true bound 9223372036854775807
+    cfd = rt_tcp_connect_any vps_ip vps_port
+    if lt cfd 0
+      ign_sl = sleepns long backoff_ns
+      backoff_ns = mul backoff_ns 2
+      if gt backoff_ns 5000000000
+        backoff_ns = ulong 5000000000
+      end
+      continue
+    end
+    rc = tn_handshake_client int cfd
+    if ne rc OMTN_OK
+      pl_close int cfd
+      ign_sl = sleepns long backoff_ns
+      continue
+    end
+    put rt_cfd 0 int cfd
+    now = pl_monons
+    put rt_last_rx_ns 0 now
+    put rt_last_tx_ns 0 now
+    put rt_last_ping_ns 0 now
+    put rt_crx_pos 0 0
+    put rt_crx_need 0 TN_HDR_LEN
+    put rt_ctx_pos 0 0
+    put rt_ctx_len 0 0
+    rt_ctl_reset
+    backoff_ns = ulong 1000000000
+    ul_puts rt_home_up
+    ul_flush 1
+    while true bound 9223372036854775807
+      if not rt_tick_once
+        break
+      end
+    end
+    rt_carrier_close
+    ul_puts rt_home_dn
+    ul_flush 1
+    ign_sl2 = sleepns 1000000000
+  end
+  ret 0
+end
+
+fn rt_fail code ulong to int
+  ul_eputs rt_err_pre
+  ul_eput_u64 code
+  ul_eputs ul_nl
+  ret int code
+end
+
+fn main to int
+  pl_init
+  argb = new uchar 512 0
+  argc = pl_argc
+  if lt argc 2
+    ul_eputs rt_usage
+    ul_flush 2
+    ret 2
+  end
+  if rt_arg_eq 1 rt_c_self
+    ret rt_do_selftest
+  end
+  if rt_arg_eq 1 rt_c_kgen
+    if lt argc 3
+      ul_eputs rt_usage
+      ul_flush 2
+      ret 2
+    end
+    kn = pl_arg 2 argb
+    if le kn 0
+      ret rt_fail OMTN_ERR_ARGS
+    end
+    ret rt_do_keygen argb ulong kn
+  end
+  is_vps = rt_arg_eq 1 rt_c_vps
+  is_home = rt_arg_eq 1 rt_c_home
+  if and not is_vps not is_home
+    ul_eputs rt_usage
+    ul_flush 2
+    ret 2
+  end
+  if lt argc 3
+    ret rt_fail OMTN_ERR_ARGS
+  end
+  an = pl_arg 2 argb
+  if le an 0
+    ret rt_fail OMTN_ERR_ARGS
+  end
+  ip_b = new ulong 1 0
+  pt_b = new ulong 1 0
+  if not rt_parse_addr argb ulong an ip_b pt_b is_vps
+    ret rt_fail OMTN_ERR_ARGS
+  end
+  key_sd = new uchar 32 0
+  has_key = false
+  has_peer = false
+  put rt_fwd_cnt 0 0
+  put rt_aport_cnt 0 0
+  put tn_allow_open 0 0
+  i = ulong 3
+  while lt i ulong argc bound 64
+    if rt_arg_eq i rt_f_key
+      i = add i 1
+      if ge i ulong argc
+        ret rt_fail OMTN_ERR_ARGS
+      end
+      vn = pl_arg i argb
+      if le vn 0
+        ret rt_fail OMTN_ERR_KEY
+      end
+      if not ul_load_hex32 argb ulong vn key_sd
+        ret rt_fail OMTN_ERR_KEY
+      end
+      has_key = true
+    else
+      if rt_arg_eq i rt_f_apeer
+        i = add i 1
+        if ge i ulong argc
+          ret rt_fail OMTN_ERR_ARGS
+        end
+        vn = pl_arg i argb
+        if le vn 0
+          ret rt_fail OMTN_ERR_KEY
+        end
+        if not tn_load_allowlist argb ulong vn
+          ret rt_fail OMTN_ERR_KEY
+        end
+        has_peer = true
+      else
+        if rt_arg_eq i rt_f_fwd
+          i = add i 1
+          if ge i ulong argc
+            ret rt_fail OMTN_ERR_ARGS
+          end
+          vn = pl_arg i argb
+          if le vn 0
+            ret rt_fail OMTN_ERR_ARGS
+          end
+          if not rt_parse_fwd argb ulong vn
+            ret rt_fail OMTN_ERR_ARGS
+          end
+        else
+          if rt_arg_eq i rt_f_aport
+            i = add i 1
+            if ge i ulong argc
+              ret rt_fail OMTN_ERR_ARGS
+            end
+            vn = pl_arg i argb
+            if le vn 0
+              ret rt_fail OMTN_ERR_ARGS
+            end
+            if not rt_parse_allow_ports argb ulong vn
+              ret rt_fail OMTN_ERR_ARGS
+            end
+          else
+            ret rt_fail OMTN_ERR_ARGS
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+  if or not has_key not has_peer
+    ret rt_fail OMTN_ERR_KEY
+  end
+  if and is_vps eq get rt_fwd_cnt 0 0
+    ret rt_fail OMTN_ERR_ARGS
+  end
+  if and is_home eq get rt_aport_cnt 0 0
+    ret rt_fail OMTN_ERR_ARGS
+  end
+  tn_set_my_seed key_sd
+  for z ulong 32
+    put key_sd z 0
+  end
+  mfd = pl_memfd_replay
+  if lt mfd 0
+    ret rt_fail OMTN_ERR_IO
+  end
+  put tn_replay_mfd 0 int mfd
+  if is_vps
+    ret rt_run_vps get ip_b 0 get pt_b 0
+  end
+  ret rt_run_home get ip_b 0 get pt_b 0
+end

@@ -1,0 +1,220 @@
+note SPDX-License-Identifier: Apache-2.0
+note src/crypto/x25519.om
+note Pure seeded OM-2 RFC 7748 X25519 ECDH (reusing GF(2^255-19) arithmetic from ed25519.om)
+note and streaming FIPS 180-4 SHA-256 (reusing sh_k / sh_blk / sh_h from sha256.om).
+note Library unit: no om2 header, no fn main.
+
+const X25_X1 ulong 0
+const X25_X2 ulong 16
+const X25_Z2 ulong 32
+const X25_X3 ulong 48
+const X25_Z3 ulong 64
+const X25_A ulong 80
+const X25_AA ulong 96
+const X25_B ulong 112
+const X25_BB ulong 128
+const X25_E ulong 144
+const X25_C ulong 160
+const X25_D ulong 176
+const X25_DA ulong 192
+const X25_CB ulong 208
+const X25_T1 ulong 224
+const X25_T2 ulong 240
+const X25_A24 ulong 256
+
+fn x25_cswap w edit ulong 1024 sw ulong a ulong b ulong to void
+mask = mul sw 18446744073709551615
+for i ulong 16
+av = get w add a i
+bv = get w add b i
+d = and mask xor av bv
+put w add a i xor av d
+put w add b i xor bv d
+end
+end
+
+fn x25_step w edit ulong 1024 to void
+edfadd w X25_A X25_X2 X25_Z2
+edfmul w X25_AA X25_A X25_A
+edfsub w X25_B X25_X2 X25_Z2
+edfmul w X25_BB X25_B X25_B
+edfsub w X25_E X25_AA X25_BB
+edfadd w X25_C X25_X3 X25_Z3
+edfsub w X25_D X25_X3 X25_Z3
+edfmul w X25_DA X25_D X25_A
+edfmul w X25_CB X25_C X25_B
+edfadd w X25_T1 X25_DA X25_CB
+edfmul w X25_X3 X25_T1 X25_T1
+edfsub w X25_T2 X25_DA X25_CB
+edfmul w X25_T2 X25_T2 X25_T2
+edfmul w X25_Z3 X25_X1 X25_T2
+edfmul w X25_X2 X25_AA X25_BB
+edfmul w X25_T1 X25_A24 X25_E
+edfadd w X25_T2 X25_AA X25_T1
+edfmul w X25_Z2 X25_E X25_T2
+end
+
+fn x25_ladder w edit ulong 1024 k view uchar 32 to void
+sw = ulong 0
+for step ulong 255
+bt = sub 254 step
+by = shr bt 3
+bi = and bt 7
+kt = and shr ulong get k by bi 1
+sw = xor sw kt
+x25_cswap w sw X25_X2 X25_X3
+x25_cswap w sw X25_Z2 X25_Z3
+sw = kt
+x25_step w
+end
+x25_cswap w sw X25_X2 X25_X3
+x25_cswap w sw X25_Z2 X25_Z3
+end
+
+fn x25_finish w edit ulong 1024 dst edit uchar 32 to ulong
+t16 = new ulong 16 0
+edfinv w X25_T1 X25_Z2
+edfmul w X25_T2 X25_X2 X25_T1
+edfcan w X25_T2 t16
+nz = uchar 0
+for i ulong 16
+v = get t16 i
+b0 = uchar and v 255
+b1 = uchar and shr v 8 255
+put dst mul i 2 b0
+put dst add mul i 2 1 b1
+nz = or nz or b0 b1
+end
+if eq nz 0
+ret 0
+end
+ret 1
+end
+
+note RFC 7748 Section 5: dst[0..32) = X25519(kin[0..32), uin[0..32)).
+note Returns 1 if output is non-zero (valid shared secret / public key), 0 if all-zero.
+fn x25519_scalarmult kin view uchar 32 uin view uchar 32 dst edit uchar 32 to ulong
+k = new uchar 32 0
+u = new uchar 32 0
+w = new ulong 1024 0
+for i ulong 32
+put k i get kin i
+put u i get uin i
+end
+put k 0 and get k 0 uchar 248
+put k 31 and get k 31 uchar 127
+put k 31 or get k 31 uchar 64
+put u 31 and get u 31 uchar 127
+for i ulong 16
+lo = ulong get u mul i 2
+hi = shl ulong get u add mul i 2 1 8
+v = or lo hi
+put w add X25_X1 i v
+put w add X25_X3 i v
+end
+put w X25_X2 1
+put w X25_Z3 1
+put w X25_A24 56129
+put w add X25_A24 1 1
+x25_ladder w k
+ok = x25_finish w dst
+for i ulong 32
+put k i 0
+end
+ret ok
+end
+
+fn x25519_base kin view uchar 32 dst edit uchar 32 to ulong
+bp = new uchar 32 0
+put bp 0 9
+ret x25519_scalarmult kin bp dst
+end
+
+note ---- Streaming FIPS 180-4 SHA-256 (reusing sh_k / sh_h / sh_pad / sh_blk from sha256.om) ----
+
+global shs_fill ulong 1
+global shs_tot ulong 1
+global shs_state uint 8
+global shs_buf uchar 64
+
+fn shs_init to void
+sh_init
+for j ulong 8
+put shs_state j get sh_k add j 64
+end
+put shs_fill 0 0
+put shs_tot 0 0
+end
+
+fn shs_compress_buf to void
+for j ulong 8
+put sh_h j get shs_state j
+end
+for j ulong 64
+put sh_pad j get shs_buf j
+end
+sh_blk 1 0
+for j ulong 8
+put shs_state j get sh_h j
+end
+end
+
+fn shs_update_byte b uchar to void
+f = get shs_fill 0
+put shs_buf f b
+f = add f 1
+put shs_tot 0 add get shs_tot 0 1
+if eq f 64
+shs_compress_buf
+f = ulong 0
+end
+put shs_fill 0 f
+end
+
+fn shs_update buf view uchar * off ulong n ulong to void
+i = ulong 0
+while lt i n bound 9223372036854775807
+f = get shs_fill 0
+if and eq f 0 ge sub n i 64
+for j ulong 64
+put shs_buf j get buf add add off i j
+end
+shs_compress_buf
+i = add i 64
+put shs_tot 0 add get shs_tot 0 64
+else
+shs_update_byte get buf add off i
+i = add i 1
+end
+end
+end
+
+fn shs_final dst edit uchar 32 to void
+for j ulong 8
+put sh_h j get shs_state j
+end
+r = get shs_fill 0
+for j ulong 128
+put sh_pad j 0
+end
+for j ulong r bound 64
+put sh_pad j get shs_buf j
+end
+put sh_pad r 128
+e = ulong 64
+if ge r 56
+e = ulong 128
+end
+bits = mul get shs_tot 0 8
+for j ulong 8
+put sh_pad sub sub e 1 j uchar and shr bits mul j 8 255
+end
+sh_blk 1 0
+if eq e 128
+sh_blk 1 64
+end
+sh_out
+for j ulong 32
+put dst j get sh_dig j
+end
+end

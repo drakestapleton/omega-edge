@@ -31,6 +31,7 @@ const RT_AIENOS_WWW ulong 2
 const RT_AIENOS_APEX ulong 3
 const RT_HOPBOT ulong 4
 const RT_HEADSCALE ulong 5
+const RT_DRAKE ulong 6
 
 const SNI_NEED ulong 0
 const SNI_REJECT ulong 99
@@ -96,6 +97,8 @@ text t_sni_aienos "aienos.com"
 text t_sni_hopbot "hopbot.org"
 text t_sni_www_hopbot "www.hopbot.org"
 text t_sni_hs "hs.aienos.com"
+text t_sni_drake "drakestapleton.com"
+text t_sni_www_drake "www.drakestapleton.com"
 
 text t_proxy_pre "PROXY TCP4 "
 text t_msg_start "omega-sni: listening 127.0.0.1:"
@@ -218,6 +221,12 @@ fn match_sni off ulong n ulong to ulong
   end
   if c2b_ieq off n t_sni_www_hopbot
     ret RT_HOPBOT
+  end
+  if c2b_ieq off n t_sni_drake
+    ret RT_DRAKE
+  end
+  if c2b_ieq off n t_sni_www_drake
+    ret RT_DRAKE
   end
   if c2b_ieq off n t_sni_hs
     ret RT_HEADSCALE
@@ -651,6 +660,18 @@ fn fill_backend_sa rt ulong to bool
     else
       put g_sa 2 uchar 17
       put g_sa 3 uchar 97
+    end
+    put g_sa 4 127
+    put g_sa 7 1
+    ret true
+  end
+  if eq rt RT_DRAKE
+    if eq sb 1
+      put g_sa 2 uchar 72
+      put g_sa 3 uchar 18
+    else
+      put g_sa 2 uchar 17
+      put g_sa 3 uchar 98
     end
     put g_sa 4 127
     put g_sa 7 1
@@ -1336,7 +1357,7 @@ fn main to int
   put g_cfg G_SANDBOX has_flag t_arg_sandbox
   put g_cfg G_BIND_ANY has_flag t_arg_bindany
   put g_cfg G_MAX_SESS parse_named_u64_flag t_arg_maxsess MAX_SESS 8 MAX_SESS
-  port = parse_u64_arg 1 DEF_PORT 1024 65535
+  port = parse_u64_arg 1 DEF_PORT 1 65535
   perip = parse_u64_arg 2 DEF_PERIP 1 4096
   nwrk = parse_workers_flag
   put g_cfg G_PORT port

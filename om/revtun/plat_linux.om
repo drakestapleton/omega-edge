@@ -1,0 +1,431 @@
+note SPDX-License-Identifier: Apache-2.0
+note src/plat_linux.om
+note Pure seeded OM-2 Linux AArch64 platform layer for omega-tunnel (OMTN01).
+note Uses direct omc Linux AArch64 host words (zero libc, zero C, static ELF).
+
+text pl_os_name "linux-a64"
+text pl_mfd_name "omtn-replay"
+
+global pl_sa uchar 16
+global pl_opt uchar 4
+global pl_bufopt uchar 4
+global pl_wst uchar 4
+
+fn pl_init to void
+end
+
+fn pl_argc to long
+ret argcnt
+end
+
+fn pl_arg idx ulong buf edit uchar * to long
+ret argread idx buf 0 len buf
+end
+
+fn pl_read fd int buf edit uchar * off ulong n ulong to long
+if eq n 0
+ret 0
+end
+ret read fd buf off n
+end
+
+fn pl_write fd int buf view uchar * off ulong n ulong to long
+if eq n 0
+ret 0
+end
+ret write fd buf off n
+end
+
+fn pl_open_rd path view uchar * to long
+ret fopen path 0 len path 524288 0
+end
+
+fn pl_open_rdwr path view uchar * to long
+ret fopen path 0 len path 524290 0
+end
+
+fn pl_open_wr path view uchar * mode int to long
+fd = fopen path 0 len path 524865 mode
+if lt fd 0
+ret fd
+end
+ign = fchmod int fd mode
+ret fd
+end
+
+fn pl_close fd int to void
+if ge fd 0
+ign = fclose fd
+end
+end
+
+fn pl_shutdown_wr fd int to void
+if ge fd 0
+ign = shutdown fd 1
+end
+end
+
+fn pl_random buf edit uchar * off ulong n ulong to long
+got = ulong 0
+while lt got n bound 1024
+r = random buf add off got sub n got 0
+if eq r -4
+continue
+end
+if le r 0
+ret -5
+end
+got = add got ulong r
+end
+ret long got
+end
+
+fn pl_monons to ulong
+t = monons
+if lt t 0
+ret 0
+end
+ret ulong t
+end
+
+fn pl_fill_sa ipv4 ulong port ulong to void
+for i ulong 16
+put pl_sa i 0
+end
+put pl_sa 0 2
+put pl_sa 1 0
+put pl_sa 2 uchar and shr port 8 255
+put pl_sa 3 uchar and port 255
+put pl_sa 4 uchar and shr ipv4 24 255
+put pl_sa 5 uchar and shr ipv4 16 255
+put pl_sa 6 uchar and shr ipv4 8 255
+put pl_sa 7 uchar and ipv4 255
+end
+
+fn pl_set_sock_opts fd int is_tun bool to void
+put pl_opt 0 1
+put pl_opt 1 0
+put pl_opt 2 0
+put pl_opt 3 0
+ign1 = sockopt fd 6 1 pl_opt 0 4
+ign2 = sockopt fd 1 9 pl_opt 0 4
+if is_tun
+put pl_bufopt 0 0
+put pl_bufopt 1 0
+put pl_bufopt 2 4
+put pl_bufopt 3 0
+ign3 = sockopt fd 1 7 pl_bufopt 0 4
+ign4 = sockopt fd 1 8 pl_bufopt 0 4
+end
+end
+
+fn pl_tcp_listen ipv4 ulong port ulong out_port edit ulong 1 to long
+if eq ipv4 0
+ret -12
+end
+fd = socknew 2 1 0
+if lt fd 0
+ret fd
+end
+put pl_opt 0 1
+put pl_opt 1 0
+put pl_opt 2 0
+put pl_opt 3 0
+ign = sockopt int fd 1 2 pl_opt 0 4
+pl_fill_sa ipv4 port
+br = bind int fd pl_sa 0 16
+if ne br 0
+ign2 = fclose int fd
+ret br
+end
+sn = sockname int fd pl_sa 0 16
+if ne sn 16
+ign3 = fclose int fd
+ret -5
+end
+bp = or shl ulong get pl_sa 2 8 ulong get pl_sa 3
+put out_port 0 bp
+lr = listen int fd 4096
+if ne lr 0
+ign4 = fclose int fd
+ret lr
+end
+ret fd
+end
+
+fn pl_tcp_listen_rp ipv4 ulong port ulong out_port edit ulong 1 to long
+if eq ipv4 0
+ret -12
+end
+fd = socknew 2 1 0
+if lt fd 0
+ret fd
+end
+put pl_opt 0 1
+put pl_opt 1 0
+put pl_opt 2 0
+put pl_opt 3 0
+ign = sockopt int fd 1 2 pl_opt 0 4
+ign_rp = sockopt int fd 1 15 pl_opt 0 4
+pl_fill_sa ipv4 port
+br = bind int fd pl_sa 0 16
+if ne br 0
+ign2 = fclose int fd
+ret br
+end
+sn = sockname int fd pl_sa 0 16
+if ne sn 16
+ign3 = fclose int fd
+ret -5
+end
+bp = or shl ulong get pl_sa 2 8 ulong get pl_sa 3
+put out_port 0 bp
+lr = listen int fd 4096
+if ne lr 0
+ign4 = fclose int fd
+ret lr
+end
+ret fd
+end
+
+fn pl_tcp_listen_nb_rp ipv4 ulong port ulong out_port edit ulong 1 to long
+if eq ipv4 0
+ret -12
+end
+fd = socknew 2 2049 0
+if lt fd 0
+ret fd
+end
+put pl_opt 0 1
+put pl_opt 1 0
+put pl_opt 2 0
+put pl_opt 3 0
+ign = sockopt int fd 1 2 pl_opt 0 4
+ign_rp = sockopt int fd 1 15 pl_opt 0 4
+pl_fill_sa ipv4 port
+br = bind int fd pl_sa 0 16
+if ne br 0
+ign2 = fclose int fd
+ret br
+end
+sn = sockname int fd pl_sa 0 16
+if ne sn 16
+ign3 = fclose int fd
+ret -5
+end
+bp = or shl ulong get pl_sa 2 8 ulong get pl_sa 3
+put out_port 0 bp
+lr = listen int fd 4096
+if ne lr 0
+ign4 = fclose int fd
+ret lr
+end
+ret fd
+end
+
+fn pl_tcp_accept_nb lfd int to long
+while true bound 64
+r = accept lfd 2048
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_tcp_connect_nb ipv4 ulong port ulong to long
+if eq ipv4 0
+ret -12
+end
+fd = socknew 2 2049 0
+if lt fd 0
+ret fd
+end
+pl_fill_sa ipv4 port
+cr = connect int fd pl_sa 0 16
+if or eq cr 0 eq cr -115
+ret fd
+end
+ign = fclose int fd
+ret cr
+end
+
+fn pl_tcp_accept_now lfd int to long
+while true bound 64
+r = accept lfd 0
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_tcp_connect ipv4 ulong port ulong to long
+if eq ipv4 0
+ret -12
+end
+fd = socknew 2 1 0
+if lt fd 0
+ret fd
+end
+pl_fill_sa ipv4 port
+cr = connect int fd pl_sa 0 16
+if ne cr 0
+ign = fclose int fd
+ret cr
+end
+ret fd
+end
+
+fn pl_sock_send fd int buf edit uchar * off ulong n ulong to long
+if eq n 0
+ret 0
+end
+while true bound 1024
+r = send fd buf off n 0
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_sock_recv fd int buf edit uchar * off ulong n ulong timeout_ms long to long
+if eq n 0
+ret 0
+end
+while true bound 1024
+if ge timeout_ms 0
+wr = waitio fd 1 mul timeout_ms 1000000
+if eq wr -4
+continue
+end
+if lt wr 0
+ret wr
+end
+if eq and wr 57 0
+ret -110
+end
+end
+r = recv fd buf off n 0
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_sock_recv_once fd int buf edit uchar * n ulong to long
+if eq n 0
+ret 0
+end
+while true bound 64
+r = recv fd buf 0 n 0
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_sock_recv_nb fd int buf edit uchar * off ulong n ulong to long
+if eq n 0
+ret 0
+end
+while true bound 64
+r = recv fd buf off n 64
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_sock_send_nb fd int buf edit uchar * off ulong n ulong to long
+if eq n 0
+ret 0
+end
+while true bound 64
+r = send fd buf off n 64
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_pollfds pfds edit uchar * n ulong timeout_ns long to long
+while true bound 1024
+r = pollfds pfds 0 n timeout_ns
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_fork to long
+ret fork
+end
+
+fn pl_wait_wnohang to long
+ret waitpid neg int 1 pl_wst 0 4 1
+end
+
+fn pl_memfd_replay to long
+fd = memfd pl_mfd_name 0 len pl_mfd_name 0
+if lt fd 0
+ret fd
+end
+tr = ftrunc int fd 69632
+if ne tr 0
+ign = fclose int fd
+ret tr
+end
+ret fd
+end
+
+fn pl_flock_ex fd int to long
+while true bound 1024
+r = flock fd 2
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_flock_un fd int to void
+ign = flock fd 8
+end
+
+fn pl_pread fd int buf edit uchar * n ulong pos long to long
+while true bound 64
+r = pread fd buf 0 n pos
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
+
+fn pl_pwrite fd int buf view uchar * n ulong pos long to long
+while true bound 64
+r = pwrite fd buf 0 n pos
+if eq r -4
+continue
+end
+ret r
+end
+ret -5
+end
