@@ -9,7 +9,7 @@ note   omega-revtun home <vps_ip:port> --key <home.key> --allow-peer <vps.pub> -
 
 const RT_MAX_STREAMS ulong 512
 const RT_MAX_FWD ulong 8
-const RT_MAX_PER_FWD ulong 320
+const RT_MAX_PER_FWD ulong 64
 const RT_MAX_ALLOW_PORTS ulong 16
 const RT_MAX_CHUNK ulong 16384
 const RT_STRM_TX_CAP ulong 32768
@@ -1185,6 +1185,10 @@ fn rt_vps_accept_fwd fi ulong now ulong to void
       pl_close int cfd
       continue
     end
+    if and gt get rt_ctx_len 0 0 ge get rt_fwd_act fi 8
+      pl_close int cfd
+      continue
+    end
     sl = rt_alloc_slot
     if lt sl 0
       pl_close int cfd
@@ -1195,7 +1199,7 @@ fn rt_vps_accept_fwd fi ulong now ulong to void
       pl_close int cfd
       continue
     end
-    if ge get rt_ctl_cnt 0 sub RT_CTL_CAP 128
+    if ge get rt_ctl_cnt 0 64
       pl_close int cfd
       continue
     end
@@ -1635,6 +1639,7 @@ fn rt_run_home vps_ip ulong vps_port ulong to int
       ign_sl = sleepns long backoff_ns
       continue
     end
+    pl_set_sock_opts int cfd true
     put rt_cfd 0 int cfd
     now = pl_monons
     put rt_last_rx_ns 0 now

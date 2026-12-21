@@ -114,8 +114,17 @@ put pl_bufopt 0 0
 put pl_bufopt 1 0
 put pl_bufopt 2 4
 put pl_bufopt 3 0
-ign3 = sockopt fd 1 7 pl_bufopt 0 4
 ign4 = sockopt fd 1 8 pl_bufopt 0 4
+put pl_bufopt 0 0
+put pl_bufopt 1 128
+put pl_bufopt 2 0
+put pl_bufopt 3 0
+ign3 = sockopt fd 1 7 pl_bufopt 0 4
+put pl_bufopt 0 0
+put pl_bufopt 1 64
+put pl_bufopt 2 0
+put pl_bufopt 3 0
+ign5 = sockopt fd 6 25 pl_bufopt 0 4
 end
 end
 
