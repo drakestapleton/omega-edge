@@ -21,7 +21,7 @@ const TN_WIRE_CAP ulong 32816
 const TN_REPLAY_BUCKETS ulong 512
 const TN_REPLAY_SLOTS ulong 8
 const TN_REPLAY_BKT_BYTES ulong 136
-const TN_HS_TIMEOUT_MS long 10000
+const TN_HS_TIMEOUT_MS long 2000
 const TN_IO_TIMEOUT_MS long 30000
 const TN_POLL_IDLE_NS long 300000000000
 const TN_POLL_HALF_NS long 10000000000
@@ -68,6 +68,76 @@ global tn_hs_spk uchar 32
 global tn_hs_ecp uchar 32
 global tn_hs_esp uchar 32
 global tn_hs_epriv uchar 32
+
+global tn_bak_tx_key uchar 32
+global tn_bak_rx_key uchar 32
+global tn_bak_tx_iv uchar 12
+global tn_bak_rx_iv uchar 12
+global tn_bak_peer_pk uchar 32
+global tn_bak_tx_seq ulong 1
+global tn_bak_rx_seq ulong 1
+global tn_bak_c_nonce uchar 16
+global tn_bak_s_nonce uchar 16
+global tn_bak_th_buf uchar 32
+
+fn tn_bak_zero to void
+for i ulong 32
+put tn_bak_tx_key i 0
+put tn_bak_rx_key i 0
+put tn_bak_peer_pk i 0
+put tn_bak_th_buf i 0
+end
+for i ulong 12
+put tn_bak_tx_iv i 0
+put tn_bak_rx_iv i 0
+end
+for i ulong 16
+put tn_bak_c_nonce i 0
+put tn_bak_s_nonce i 0
+end
+put tn_bak_tx_seq 0 0
+put tn_bak_rx_seq 0 0
+end
+
+fn tn_sess_save to void
+for i ulong 32
+put tn_bak_tx_key i get tn_tx_key i
+put tn_bak_rx_key i get tn_rx_key i
+put tn_bak_peer_pk i get tn_peer_pk i
+put tn_bak_th_buf i get tn_th_buf i
+end
+for i ulong 12
+put tn_bak_tx_iv i get tn_tx_iv i
+put tn_bak_rx_iv i get tn_rx_iv i
+end
+for i ulong 16
+put tn_bak_c_nonce i get tn_c_nonce i
+put tn_bak_s_nonce i get tn_s_nonce i
+end
+put tn_bak_tx_seq 0 get tn_tx_seq 0
+put tn_bak_rx_seq 0 get tn_rx_seq 0
+end
+
+fn tn_sess_restore to void
+for i ulong 32
+put tn_tx_key i get tn_bak_tx_key i
+put tn_rx_key i get tn_bak_rx_key i
+put tn_peer_pk i get tn_bak_peer_pk i
+put tn_th_buf i get tn_bak_th_buf i
+put tn_hs_epriv i 0
+end
+for i ulong 12
+put tn_tx_iv i get tn_bak_tx_iv i
+put tn_rx_iv i get tn_bak_rx_iv i
+end
+for i ulong 16
+put tn_c_nonce i get tn_bak_c_nonce i
+put tn_s_nonce i get tn_bak_s_nonce i
+end
+put tn_tx_seq 0 get tn_bak_tx_seq 0
+put tn_rx_seq 0 get tn_bak_rx_seq 0
+tn_bak_zero
+end
 
 fn tn_sess_zero to void
 for i ulong 32
@@ -650,17 +720,13 @@ end
 ret OMTN_OK
 end
 
-fn tn_srv_recv_hello fd int to ulong
-rfrm = new uchar 160 0
+fn tn_srv_verify_hello_buf rfrm view uchar 160 to ulong
 rseq = new ulong 1 0
 rlen = new ulong 1 0
 cpk = new uchar 32 0
 cn = new uchar 16 0
 csig = new uchar 64 0
 vmsg = new uchar 112 0
-if not tn_recv_exact fd rfrm 0 TN_HELLO_TOT TN_HS_TIMEOUT_MS
-ret OMTN_ERR_HANDSHAKE
-end
 if not tn_check_hdr rfrm TN_MT_CLI_HELLO rseq rlen
 ret OMTN_ERR_HANDSHAKE
 end
@@ -754,24 +820,57 @@ end
 ret OMTN_OK
 end
 
-fn tn_handshake_server fd int to ulong
+fn tn_srv_recv_hello fd int to ulong
+rfrm = new uchar 160 0
+if not tn_recv_exact fd rfrm 0 TN_HELLO_TOT TN_HS_TIMEOUT_MS
+ret OMTN_ERR_HANDSHAKE
+end
+ret tn_srv_verify_hello_buf rfrm
+end
+
+fn tn_handshake_server_from_buf fd int rfrm view uchar 160 has_active bool to ulong
+if has_active
+tn_sess_save
+else
 tn_sess_zero
-rc = tn_srv_recv_hello fd
+end
+rc = tn_srv_verify_hello_buf rfrm
 if ne rc OMTN_OK
+if has_active
+tn_sess_restore
+else
 tn_sess_zero
+end
 ret rc
 end
 rc = tn_srv_send_hello fd
 if ne rc OMTN_OK
+if has_active
+tn_sess_restore
+else
 tn_sess_zero
+end
 ret rc
 end
 rc = tn_finish_dh true
 if ne rc OMTN_OK
+if has_active
+tn_sess_restore
+else
 tn_sess_zero
+end
 ret rc
 end
+tn_bak_zero
 ret OMTN_OK
+end
+
+fn tn_handshake_server fd int to ulong
+rfrm = new uchar 160 0
+if not tn_recv_exact fd rfrm 0 TN_HELLO_TOT TN_HS_TIMEOUT_MS
+ret OMTN_ERR_HANDSHAKE
+end
+ret tn_handshake_server_from_buf fd rfrm false
 end
 
 fn tn_build_kn is_tx bool seq ulong kn edit uchar 44 to void

@@ -1,0 +1,857 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note omega-http80: 100% Pure Seeded-OM-2 Port-80 ACME HTTP-01 + HTTPS 301 Redirector
+note Zero C, zero gcc, zero libc, zero heap, O_NOFOLLOW containment on every ACME path component.
+note CLI: omega-http80 <port> <acme_webroot> [--bind-any|--bind-loopback]
+
+const H80_MAX_REQ ulong 8192
+const H80_MAX_BODY ulong 65536
+const H80_MAX_CH ulong 32
+
+global g_req uchar 8192
+global g_reql ulong 2
+global g_rsp uchar 8192
+global g_rspl ulong 2
+global g_body uchar 65536
+global g_root uchar 512
+global g_rootl ulong 2
+global g_host uchar 256
+global g_hostl ulong 2
+global g_uri uchar 1024
+global g_uril ulong 2
+global g_tok uchar 256
+global g_tokl ulong 2
+global g_cfg ulong 8
+note g_cfg: [0]=port [1]=bind_lo [2]=child_cnt
+
+text t_usage "usage: omega-http80 <port> <acme_webroot> [--bind-any|--bind-loopback]\n"
+text t_err_bind "omega-http80: bind/listen failed\n"
+text t_start_any "omega-http80: listening 0.0.0.0:"
+text t_start_lo "omega-http80: listening 127.0.0.1:"
+text t_arg_lo "--bind-loopback"
+text t_arg_any "--bind-any"
+
+text t_h_www_aienos "www.aienos.com"
+text t_h_aienos "aienos.com"
+text t_h_ip "interplane.io"
+text t_h_www_ip "www.interplane.io"
+text t_h_hop "hopbot.org"
+text t_h_www_hop "www.hopbot.org"
+text t_h_drake "drakestapleton.com"
+text t_h_www_drake "www.drakestapleton.com"
+text t_h_hs "hs.aienos.com"
+
+text t_acme_pre "/.well-known/acme-challenge/"
+text t_dir_wk ".well-known"
+text t_dir_ac "acme-challenge"
+
+text t_hdr_host "host:"
+text t_st_200 "HTTP/1.1 200 OK"
+text t_st_301 "HTTP/1.1 301 Moved Permanently"
+text t_st_400 "HTTP/1.1 400 Bad Request"
+text t_st_403 "HTTP/1.1 403 Forbidden"
+text t_st_404 "HTTP/1.1 404 Not Found"
+text t_st_405 "HTTP/1.1 405 Method Not Allowed"
+text t_st_421 "HTTP/1.1 421 Misdirected Request"
+text t_st_503 "HTTP/1.1 503 Service Unavailable"
+
+text t_h_loc_pre "Location: https://"
+text t_h_ct_asc "Content-Type: text/plain; charset=ascii"
+text t_h_cl_pre "Content-Length: "
+text t_h_cc_no "Cache-Control: no-store"
+text t_h_nosniff "X-Content-Type-Options: nosniff"
+text t_h_close "Connection: close"
+text t_h_allow "Allow: GET, HEAD"
+
+fn to_low c uchar to uchar
+  if and ge c 65 le c 90
+    ret add c 32
+  end
+  ret c
+end
+
+fn is_tok_char c uchar to bool
+  if and ge c 65 le c 90
+    ret true
+  end
+  if and ge c 97 le c 122
+    ret true
+  end
+  if and ge c 48 le c 57
+    ret true
+  end
+  if or eq c 45 or eq c 95 eq c 46
+    ret true
+  end
+  ret false
+end
+
+fn rsp_reset to void
+  put g_rspl 0 0
+end
+
+fn rsp_b c uchar to void
+  n = get g_rspl 0
+  if lt n 8192
+    put g_rsp n c
+    put g_rspl 0 add n 1
+  end
+end
+
+fn rsp_t s view uchar * to void
+  for i ulong len s bound 256
+    rsp_b get s i
+  end
+end
+
+fn rsp_crlf to void
+  rsp_b 13
+  rsp_b 10
+end
+
+fn rsp_ln s view uchar * to void
+  rsp_t s
+  rsp_crlf
+end
+
+fn rsp_u64 v ulong to void
+  db = new uchar 24 0
+  p = ulong 24
+  x = v
+  if eq x 0
+    rsp_b 48
+    ret
+  end
+  while gt x 0 bound 24
+    p = sub p 1
+    put db p uchar add 48 rem x 10
+    x = div x 10
+  end
+  while lt p 24 bound 24
+    rsp_b get db p
+    p = add p 1
+  end
+end
+
+fn write_all fd int buf view uchar * n ulong to void
+  pos = ulong 0
+  while lt pos n bound 1024
+    k = send fd buf pos sub n pos 0
+    if gt k 0
+      pos = add pos ulong k
+    else
+      if or eq k -11 eq k -4
+        w = waitio fd 4 3000000000
+        if le w 0
+          ret
+        end
+      else
+        ret
+      end
+    end
+  end
+end
+
+fn flush_rsp fd int to void
+  n = get g_rspl 0
+  if eq n 0
+    ret
+  end
+  loc = new uchar 8192 0
+  for i ulong n bound 8192
+    put loc i get g_rsp i
+  end
+  write_all fd part loc 0 n n
+end
+
+fn send_err fd int st view uchar * add_allow ulong to void
+  rsp_reset
+  rsp_ln st
+  if eq add_allow 1
+    rsp_ln t_h_allow
+  end
+  rsp_ln t_h_cc_no
+  rsp_ln t_h_nosniff
+  rsp_t t_h_cl_pre
+  rsp_u64 0
+  rsp_crlf
+  rsp_ln t_h_close
+  rsp_crlf
+  flush_rsp fd
+end
+
+fn find_hend n ulong to ulong
+  if lt n 4
+    ret 0
+  end
+  lim = sub n 3
+  i = ulong 0
+  while lt i lim bound 8192
+    if eq get g_req i 13
+      if eq get g_req add i 1 10
+        if eq get g_req add i 2 13
+          if eq get g_req add i 3 10
+            ret add i 4
+          end
+        end
+      end
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn read_req fd int to ulong
+  put g_reql 0 0
+  dl = add monons 5000000000
+  while true bound 128
+    n = get g_reql 0
+    h = find_hend n
+    if gt h 0
+      ret h
+    end
+    if ge n H80_MAX_REQ
+      ret 0
+    end
+    now = monons
+    if ge now dl
+      ret 0
+    end
+    w = waitio fd 1 sub dl now
+    if le w 0
+      if eq w -4
+        continue
+      end
+      ret 0
+    end
+    k = recv fd g_req n sub H80_MAX_REQ n 0
+    if gt k 0
+      put g_reql 0 add n ulong k
+    else
+      if or eq k -11 eq k -4
+        continue
+      end
+      ret 0
+    end
+  end
+  ret 0
+end
+
+fn req_eq_ci pos ulong n ulong pat view uchar * to bool
+  if ne n len pat
+    ret false
+  end
+  for i ulong n bound 64
+    if ne to_low get g_req add pos i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn host_eq pat view uchar * to bool
+  n = get g_hostl 0
+  if ne n len pat
+    ret false
+  end
+  for i ulong n bound 64
+    if ne get g_host i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn host_allowed to bool
+  if host_eq t_h_www_aienos
+    ret true
+  end
+  if host_eq t_h_aienos
+    ret true
+  end
+  if host_eq t_h_ip
+    ret true
+  end
+  if host_eq t_h_www_ip
+    ret true
+  end
+  if host_eq t_h_hop
+    ret true
+  end
+  if host_eq t_h_www_hop
+    ret true
+  end
+  if host_eq t_h_drake
+    ret true
+  end
+  if host_eq t_h_www_drake
+    ret true
+  end
+  ret false
+end
+
+fn extract_host hend ulong to bool
+  put g_hostl 0 0
+  pos = ulong 0
+  while lt pos hend bound 256
+    eol = pos
+    while lt eol hend bound 2048
+      if eq get g_req eol 13
+        break
+      end
+      eol = add eol 1
+    end
+    if gt eol add pos 5
+      if req_eq_ci pos 5 t_hdr_host
+        v0 = add pos 5
+        while and lt v0 eol or eq get g_req v0 32 eq get g_req v0 9 bound 64
+          v0 = add v0 1
+        end
+        v1 = eol
+        while and gt v1 v0 or eq get g_req sub v1 1 32 eq get g_req sub v1 1 9 bound 64
+          v1 = sub v1 1
+        end
+        col = v0
+        while lt col v1 bound 256
+          if eq get g_req col 58
+            break
+          end
+          col = add col 1
+        end
+        if lt col v1
+          p = add col 1
+          if ge p v1
+            ret false
+          end
+          while lt p v1 bound 16
+            dc = get g_req p
+            if or lt dc 48 gt dc 57
+              ret false
+            end
+            p = add p 1
+          end
+          v1 = col
+        end
+        hl = sub v1 v0
+        if or eq hl 0 gt hl 128
+          ret false
+        end
+        for i ulong hl bound 128
+          put g_host i to_low get g_req add v0 i
+        end
+        put g_hostl 0 hl
+        ret true
+      end
+    end
+    if ge add eol 2 hend
+      break
+    end
+    pos = add eol 2
+  end
+  ret false
+end
+
+fn uri_is_acme to bool
+  ul = get g_uril 0
+  if le ul len t_acme_pre
+    ret false
+  end
+  for i ulong len t_acme_pre bound 64
+    if ne get g_uri i get t_acme_pre i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn fstat_reg fd int sz_out edit ulong 2 to ulong
+  sb = new uchar 128 0
+  if ne fstat fd sb 0 128 0
+    ret 0
+  end
+  mode = ulong 0
+  for i ulong 4
+    mode = or mode shl ulong get sb add 16 i mul i 8
+  end
+  if ne and mode 61440 32768
+    ret 0
+  end
+  sz = ulong 0
+  for i ulong 8
+    sz = or sz shl ulong get sb add 48 i mul i 8
+  end
+  put sz_out 0 sz
+  ret 1
+end
+
+fn chdir_acme_root to bool
+  rl = get g_rootl 0
+  if or eq rl 0 gt rl 512
+    ret false
+  end
+  rb = new uchar 512 0
+  for i ulong rl bound 512
+    put rb i get g_root i
+  end
+  dfd = fopen rb 0 rl 540672 0
+  if lt dfd 0
+    ret false
+  end
+  cr = fchdir int dfd
+  x = fclose int dfd
+  ret eq cr 0
+end
+
+fn chdir_sub_nofollow name view uchar * to long
+  dfd = fopen name 0 len name 573440 0
+  if eq dfd -40
+    ret -40
+  end
+  if lt dfd 0
+    ret -2
+  end
+  cr = fchdir int dfd
+  x = fclose int dfd
+  if ne cr 0
+    ret -2
+  end
+  ret 0
+end
+
+fn extract_acme_tok to ulong
+  ul = get g_uril 0
+  t0 = len t_acme_pre
+  t1 = ul
+  for i ulong sub ul t0 bound 1024
+    if eq get g_uri add t0 i 63
+      t1 = add t0 i
+      break
+    end
+  end
+  tl = sub t1 t0
+  if or eq tl 0 gt tl 128
+    ret 400
+  end
+  if eq get g_uri t0 46
+    ret 403
+  end
+  for i ulong tl bound 128
+    ch = get g_uri add t0 i
+    if not is_tok_char ch
+      ret 403
+    end
+    put g_tok i ch
+  end
+  put g_tokl 0 tl
+  ret 0
+end
+
+fn load_acme_file to long
+  tk = new uchar 128 0
+  szo = new ulong 2 0
+  if not chdir_acme_root
+    ret -404
+  end
+  s1 = chdir_sub_nofollow t_dir_wk
+  if eq s1 -40
+    ret -403
+  end
+  if ne s1 0
+    ret -404
+  end
+  s2 = chdir_sub_nofollow t_dir_ac
+  if eq s2 -40
+    ret -403
+  end
+  if ne s2 0
+    ret -404
+  end
+  tl = get g_tokl 0
+  for i ulong tl bound 128
+    put tk i get g_tok i
+  end
+  ffd = fopen tk 0 tl 559104 0
+  if eq ffd -40
+    ret -403
+  end
+  if lt ffd 0
+    ret -404
+  end
+  if ne fstat_reg int ffd szo 1
+    x = fclose int ffd
+    ret -403
+  end
+  fsz = get szo 0
+  if gt fsz H80_MAX_BODY
+    x = fclose int ffd
+    ret -403
+  end
+  got = ulong 0
+  while lt got fsz bound 128
+    rk = read int ffd g_body got sub fsz got
+    if le rk 0
+      break
+    end
+    got = add got ulong rk
+  end
+  x = fclose int ffd
+  if ne got fsz
+    ret -404
+  end
+  ret long fsz
+end
+
+fn send_acme_body fd int fsz ulong to void
+  bl = new uchar 16384 0
+  off = ulong 0
+  while lt off fsz bound 8
+    tk2 = sub fsz off
+    if gt tk2 16384
+      tk2 = 16384
+    end
+    for j ulong tk2 bound 16384
+      put bl j get g_body add off j
+    end
+    write_all fd part bl 0 tk2 tk2
+    off = add off tk2
+  end
+end
+
+fn serve_acme fd int is_head ulong to void
+  tr = extract_acme_tok
+  if eq tr 400
+    send_err fd t_st_400 0
+    ret
+  end
+  if eq tr 403
+    send_err fd t_st_403 0
+    ret
+  end
+  fszl = load_acme_file
+  if eq fszl -403
+    send_err fd t_st_403 0
+    ret
+  end
+  if lt fszl 0
+    send_err fd t_st_404 0
+    ret
+  end
+  fsz = ulong fszl
+  rsp_reset
+  rsp_ln t_st_200
+  rsp_ln t_h_ct_asc
+  rsp_t t_h_cl_pre
+  rsp_u64 fsz
+  rsp_crlf
+  rsp_ln t_h_cc_no
+  rsp_ln t_h_nosniff
+  rsp_ln t_h_close
+  rsp_crlf
+  flush_rsp fd
+  if and eq is_head 0 gt fsz 0
+    send_acme_body fd fsz
+  end
+end
+
+fn send_redirect fd int to void
+  rsp_reset
+  rsp_ln t_st_301
+  rsp_t t_h_loc_pre
+  hl = get g_hostl 0
+  for i ulong hl bound 128
+    rsp_b get g_host i
+  end
+  ul = get g_uril 0
+  for i ulong ul bound 1024
+    rsp_b get g_uri i
+  end
+  rsp_crlf
+  rsp_t t_h_cl_pre
+  rsp_u64 0
+  rsp_crlf
+  rsp_ln t_h_cc_no
+  rsp_ln t_h_nosniff
+  rsp_ln t_h_close
+  rsp_crlf
+  flush_rsp fd
+end
+
+fn req_is_get to bool
+  if ne get g_req 0 71
+    ret false
+  end
+  if ne get g_req 1 69
+    ret false
+  end
+  if ne get g_req 2 84
+    ret false
+  end
+  ret eq get g_req 3 32
+end
+
+fn req_is_head to bool
+  if ne get g_req 0 72
+    ret false
+  end
+  if ne get g_req 1 69
+    ret false
+  end
+  if ne get g_req 2 65
+    ret false
+  end
+  if ne get g_req 3 68
+    ret false
+  end
+  ret eq get g_req 4 32
+end
+
+fn parse_req_line hend ulong to ulong
+  for i ulong hend bound 8192
+    if eq get g_req i 0
+      ret 0
+    end
+  end
+  eol = ulong 0
+  while lt eol hend bound 1200
+    if eq get g_req eol 13
+      break
+    end
+    eol = add eol 1
+  end
+  if or lt eol 14 ge eol 1180
+    ret 0
+  end
+  is_get = req_is_get
+  is_head = req_is_head
+  if and not is_get not is_head
+    ret 9
+  end
+  u0 = ulong 4
+  mc = ulong 1
+  if is_head
+    u0 = 5
+    mc = 2
+  end
+  u1 = u0
+  while lt u1 eol bound 1050
+    if eq get g_req u1 32
+      break
+    end
+    u1 = add u1 1
+  end
+  ul = sub u1 u0
+  if or eq ul 0 gt ul 1024
+    ret 0
+  end
+  if ne get g_req u0 47
+    ret 0
+  end
+  for i ulong ul bound 1024
+    ch = get g_req add u0 i
+    if or lt ch 33 gt ch 126
+      ret 0
+    end
+    put g_uri i ch
+  end
+  put g_uril 0 ul
+  ret mc
+end
+
+fn handle_client fd int to void
+  hend = read_req fd
+  if eq hend 0
+    send_err fd t_st_400 0
+    ret
+  end
+  mc = parse_req_line hend
+  if eq mc 0
+    send_err fd t_st_400 0
+    ret
+  end
+  if eq mc 9
+    send_err fd t_st_405 1
+    ret
+  end
+  is_head = ulong 0
+  if eq mc 2
+    is_head = 1
+  end
+  if uri_is_acme
+    serve_acme fd is_head
+    ret
+  end
+  if not extract_host hend
+    send_err fd t_st_400 0
+    ret
+  end
+  if not host_allowed
+    send_err fd t_st_421 0
+    ret
+  end
+  send_redirect fd
+end
+
+fn parse_u64 s view uchar * n ulong to ulong
+  if or eq n 0 gt n 5
+    ret 0
+  end
+  v = ulong 0
+  for i ulong n bound 8
+    c = get s i
+    if or lt c 48 gt c 57
+      ret 0
+    end
+    v = add mul v 10 ulong sub c 48
+  end
+  if gt v 65535
+    ret 0
+  end
+  ret v
+end
+
+fn arg_eq a view uchar * n ulong t view uchar * to bool
+  if ne n len t
+    ret false
+  end
+  for i ulong n bound 32
+    if ne get a i get t i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn parse_args to bool
+  ap = new uchar 32 0
+  af = new uchar 32 0
+  if lt argcnt 3
+    ret false
+  end
+  np = argread 1 ap 0 31
+  if le np 0
+    ret false
+  end
+  port = parse_u64 part ap 0 ulong np ulong np
+  if eq port 0
+    ret false
+  end
+  nr = argread 2 g_root 0 511
+  if le nr 0
+    ret false
+  end
+  put g_rootl 0 ulong nr
+  put g_cfg 0 port
+  put g_cfg 1 0
+  if gt argcnt 3
+    nf = argread 3 af 0 31
+    if gt nf 0
+      if arg_eq part af 0 ulong nf ulong nf t_arg_lo
+        put g_cfg 1 1
+      end
+      if arg_eq part af 0 ulong nf ulong nf t_arg_any
+        put g_cfg 1 0
+      end
+    end
+  end
+  ret true
+end
+
+fn make_listener to long
+  fd = socknew 2 526337 0
+  if lt fd 0
+    ret fd
+  end
+  one = new uchar 4 0
+  put one 0 1
+  r = sockopt int fd 1 2 one 0 4
+  x = sockopt int fd 1 15 one 0 4
+  sa = new uchar 16 0
+  port = get g_cfg 0
+  put sa 0 2
+  put sa 2 uchar shr port 8
+  put sa 3 uchar and port 255
+  if eq get g_cfg 1 1
+    put sa 4 127
+    put sa 7 1
+  end
+  if eq r 0
+    r = bind int fd sa 0 16
+  end
+  if eq r 0
+    r = listen int fd 256
+  end
+  if ne r 0
+    z = fclose int fd
+    ret r
+  end
+  ret fd
+end
+
+fn reap_children to void
+  wb = new uchar 8 0
+  for i ulong 32
+    r = waitpid -1 wb 0 4 1
+    if le r 0
+      break
+    end
+    c = get g_cfg 2
+    if gt c 0
+      put g_cfg 2 sub c 1
+    end
+  end
+end
+
+fn log_start to void
+  rsp_reset
+  if eq get g_cfg 1 1
+    rsp_t t_start_lo
+  else
+    rsp_t t_start_any
+  end
+  rsp_u64 get g_cfg 0
+  rsp_b 10
+  n = get g_rspl 0
+  x = write 2 g_rsp 0 n
+end
+
+fn main to int
+  put g_cfg 2 0
+  if not parse_args
+    x = write 2 t_usage 0 len t_usage
+    ret 2
+  end
+  lfd = make_listener
+  if lt lfd 0
+    x = write 2 t_err_bind 0 len t_err_bind
+    ret 3
+  end
+  log_start
+  while true bound 9000000000000000000
+    reap_children
+    ev = waitio int lfd 1 2000000000
+    if gt ev 0
+      cfd = accept int lfd 526336
+      if ge cfd 0
+        reap_children
+        if ge get g_cfg 2 H80_MAX_CH
+          send_err int cfd t_st_503 0
+          c9 = fclose int cfd
+        else
+          pid = fork
+          if eq pid 0
+            c0 = fclose int lfd
+            handle_client int cfd
+            c1 = fclose int cfd
+            exit 0
+          else
+            if gt pid 0
+              put g_cfg 2 add get g_cfg 2 1
+            end
+            c2 = fclose int cfd
+          end
+        end
+      end
+    end
+  end
+  ret 0
+end

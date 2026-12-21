@@ -12,7 +12,7 @@ const MAX_PFD ulong 780
 const PFD_BYTES ulong 6240
 
 const DEF_PORT ulong 18443
-const DEF_PERIP ulong 64
+const DEF_PERIP ulong 16
 const LISTEN_BACKLOG int 4096
 
 const ST_FREE ulong 0
@@ -21,8 +21,8 @@ const ST_CONNECTING ulong 2
 const ST_RELAY ulong 3
 
 const PREREAD_TMO_NS long 3000000000
-const CONNECT_TMO_NS long 5000000000
-const IDLE_TMO_NS long 3600000000000
+const CONNECT_TMO_NS long 3000000000
+const DEF_IDLE_MS ulong 30000
 const SWEEP_NS long 250000000
 
 const RT_NONE ulong 0
@@ -53,6 +53,7 @@ const G_SANDBOX ulong 13
 const G_BIND_ANY ulong 14
 const G_MAX_SESS ulong 15
 const G_SAT_DROP ulong 16
+const G_IDLE_NS ulong 17
 
 global g_cfg ulong 24
 global g_time long 4
@@ -107,6 +108,7 @@ text t_msg_err "omega-sni: bind/listen failed\n"
 text t_arg_sandbox "--sandbox"
 text t_arg_bindany "--bind-any"
 text t_arg_maxsess "--max-sess"
+text t_arg_idlems "--idle-ms"
 text t_msg_sandbox " mode=sandbox"
 text t_msg_bindany " bind=0.0.0.0"
 
@@ -229,7 +231,7 @@ fn match_sni off ulong n ulong to ulong
     ret RT_DRAKE
   end
   if c2b_ieq off n t_sni_hs
-    ret RT_HEADSCALE
+    ret SNI_REJECT
   end
   ret SNI_REJECT
 end
@@ -678,13 +680,7 @@ fn fill_backend_sa rt ulong to bool
     ret true
   end
   if eq rt RT_HEADSCALE
-    put g_sa 2 uchar 1
-    put g_sa 3 uchar 187
-    put g_sa 4 192
-    put g_sa 5 168
-    put g_sa 6 1
-    put g_sa 7 192
-    ret true
+    ret false
   end
   ret false
 end
@@ -1104,7 +1100,7 @@ fn sweep_timeouts now long to void
         end
       else
         if eq st ST_RELAY
-          if ge dt IDLE_TMO_NS
+          if ge dt long get g_cfg G_IDLE_NS
             kill = true
           end
         end
@@ -1357,6 +1353,7 @@ fn main to int
   put g_cfg G_SANDBOX has_flag t_arg_sandbox
   put g_cfg G_BIND_ANY has_flag t_arg_bindany
   put g_cfg G_MAX_SESS parse_named_u64_flag t_arg_maxsess MAX_SESS 8 MAX_SESS
+  put g_cfg G_IDLE_NS mul parse_named_u64_flag t_arg_idlems DEF_IDLE_MS 1000 3600000 1000000
   port = parse_u64_arg 1 DEF_PORT 1 65535
   perip = parse_u64_arg 2 DEF_PERIP 1 4096
   nwrk = parse_workers_flag

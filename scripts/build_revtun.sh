@@ -61,7 +61,16 @@ mv -f "$BIN/omega-sni.tmp" "$BIN/omega-sni"
 chmod 755 "$BIN/omega-sni-x86linux.tmp"
 mv -f "$BIN/omega-sni-x86linux.tmp" "$BIN/omega-sni-x86linux"
 
+# omega-http80 (both a64linux and x86linux)
+OMC_DIAGNOSTICS=2 "$OMC_BIN" < "$OM/omega_http80.om" > "$BIN/omega-http80-a64linux.tmp"
+chmod 755 "$BIN/omega-http80-a64linux.tmp"
+mv -f "$BIN/omega-http80-a64linux.tmp" "$BIN/omega-http80-a64linux"
+
+{ printf "target x86linux\n"; cat "$OM/omega_http80.om"; } | OMC_DIAGNOSTICS=2 "$OMC_BIN" > "$BIN/omega-http80-x86linux.tmp"
+chmod 755 "$BIN/omega-http80-x86linux.tmp"
+mv -f "$BIN/omega-http80-x86linux.tmp" "$BIN/omega-http80-x86linux"
+
 echo "Built pure seeded-OM-2 static ELFs (OMC=$GOT_SHA):"
-for b in omega-revtun-a64linux omega-revtun-x86linux omega-sni omega-sni-x86linux; do
+for b in omega-revtun-a64linux omega-revtun-x86linux omega-sni omega-sni-x86linux omega-http80-a64linux omega-http80-x86linux; do
   printf "  %s  %8d B  bin/%s\n" "$(sha256sum "$BIN/$b" | awk "{print \$1}")" "$(wc -c < "$BIN/$b" | tr -d " ")" "$b"
 done

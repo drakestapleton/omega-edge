@@ -7,15 +7,18 @@ note   omega-revtun selftest
 note   omega-revtun vps <bind_ip:port> --key <vps.key> --allow-peer <home.pub> --fwd <local:target> [--fwd ...]
 note   omega-revtun home <vps_ip:port> --key <home.key> --allow-peer <vps.pub> --allow-port <p1,p2,...>
 
-const RT_MAX_STREAMS ulong 128
+const RT_MAX_STREAMS ulong 256
 const RT_MAX_FWD ulong 8
 const RT_MAX_ALLOW_PORTS ulong 16
 const RT_MAX_CHUNK ulong 16384
-const RT_STRM_TX_CAP ulong 32768
-const RT_TOT_TX_BUF ulong 4194304
-const RT_CTL_CAP ulong 256
-const RT_MAX_PFD ulong 144
-const RT_PFD_BYTES ulong 1152
+const RT_STRM_TX_CAP ulong 65536
+const RT_TOT_TX_BUF ulong 16777216
+const RT_CTL_CAP ulong 1024
+const RT_MAX_PFD ulong 272
+const RT_PFD_BYTES ulong 2176
+const RT_INIT_WIN ulong 65536
+const RT_WIN_UPDATE ulong 16384
+const RT_HS_TMO_NS ulong 2000000000
 
 const RT_ST_FREE ulong 0
 const RT_ST_CONNECTING ulong 1
@@ -23,6 +26,7 @@ const RT_ST_OPEN ulong 2
 
 const RT_F_PING ulong 8
 const RT_F_PONG ulong 9
+const RT_F_WIN ulong 10
 
 const RT_MSG_DW int 64
 const RT_MSG_PEEK_DW int 66
@@ -63,6 +67,8 @@ text rt_home_l2 " allow_ports="
 text rt_home_up "OMEGA-REVTUN HOME CARRIER UP\n"
 text rt_home_dn "OMEGA-REVTUN HOME CARRIER DOWN\n"
 text rt_err_pre "omega-revtun: FAIL code="
+text rt_vps_bind_err "omega-revtun: VPS bind/listen failed rc="
+text rt_vps_fwd_err "omega-revtun: VPS fwd bind/listen failed rc="
 text rt_rfc_a "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
 text rt_rfc_b "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
 text rt_rfc_ss "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
@@ -78,6 +84,11 @@ global rt_last_rx_ns ulong 1
 global rt_last_tx_ns ulong 1
 global rt_last_ping_ns ulong 1
 
+global rt_hs_fd int 1
+global rt_hs_buf uchar 160
+global rt_hs_pos ulong 1
+global rt_hs_t0 ulong 1
+
 global rt_fwd_cnt ulong 1
 global rt_fwd_lport ulong 8
 global rt_fwd_tport ulong 8
@@ -86,16 +97,18 @@ global rt_fwd_fd int 8
 global rt_aport_cnt ulong 1
 global rt_aport_list ulong 16
 
-global rt_st ulong 128
-global rt_fd int 128
-global rt_sid ulong 128
-global rt_in_eof ulong 128
-global rt_out_eof ulong 128
-global rt_out_shut ulong 128
-global rt_tx_pos ulong 128
-global rt_tx_len ulong 128
-global rt_t0_ns ulong 128
-global rt_tx_buf uchar 4194304
+global rt_st ulong 256
+global rt_fd int 256
+global rt_sid ulong 256
+global rt_in_eof ulong 256
+global rt_out_eof ulong 256
+global rt_out_shut ulong 256
+global rt_tx_pos ulong 256
+global rt_tx_len ulong 256
+global rt_t0_ns ulong 256
+global rt_send_win ulong 256
+global rt_rx_drained ulong 256
+global rt_tx_buf uchar 16777216
 
 global rt_crx_buf uchar 32816
 global rt_crx_pos ulong 1
@@ -107,37 +120,18 @@ global rt_ctx_len ulong 1
 global rt_ctl_head ulong 1
 global rt_ctl_tail ulong 1
 global rt_ctl_cnt ulong 1
-global rt_ctl_ft ulong 256
-global rt_ctl_sid ulong 256
-global rt_ctl_aux ulong 256
+global rt_ctl_ft ulong 1024
+global rt_ctl_sid ulong 1024
+global rt_ctl_aux ulong 1024
 
-global rt_pfd uchar 1152
-global rt_pfd_kind ulong 144
-global rt_pfd_idx ulong 144
+global rt_pfd uchar 2176
+global rt_pfd_kind ulong 272
+global rt_pfd_idx ulong 272
 
 global rt_tmp_pay uchar 32768
-global rt_tmp_meta ulong 5
-global rt_tmp_kn uchar 44
-global rt_tmp_aad uchar 16
-global rt_tmp_rseq ulong 1
-global rt_tmp_ctlen ulong 1
-global rt_tmp_1 uchar 1
-global rt_tmp_arg uchar 512
-global rt_tmp_sa uchar 16
 global rt_opt_dummy uchar 4
 
 note ---- byte & socket helpers ----
-
-fn rt_u16_be buf view uchar * o ulong to ulong
-  b0 = ulong get buf o
-  b1 = ulong get buf add o 1
-  ret or shl b0 8 b1
-end
-
-fn rt_put_u16_be buf edit uchar * o ulong v ulong to void
-  put buf o uchar and shr v 8 255
-  put buf add o 1 uchar and v 255
-end
 
 fn rt_pfd_rev idx ulong to ulong
   off = add mul idx 8 6
@@ -158,34 +152,6 @@ fn rt_pfd_add np ulong fd int ev ulong kind ulong idx ulong to ulong
   put rt_pfd_kind np kind
   put rt_pfd_idx np idx
   ret add np 1
-end
-
-fn rt_recv_nb fd int buf edit uchar * off ulong n ulong to long
-  if eq n 0
-    ret 0
-  end
-  while true bound 16
-    r = recv fd buf off n RT_MSG_DW
-    if eq r -4
-      continue
-    end
-    ret r
-  end
-  ret -5
-end
-
-fn rt_send_nb fd int buf view uchar * off ulong n ulong to long
-  if eq n 0
-    ret 0
-  end
-  while true bound 16
-    r = send fd buf off n RT_MSG_DW_NS
-    if eq r -4
-      continue
-    end
-    ret r
-  end
-  ret -5
 end
 
 fn rt_peek_nb fd int to long
@@ -230,7 +196,7 @@ fn rt_tcp_connect_any ipv4 ulong port ulong to long
   if or eq ipv4 0 eq ipv4 4294967295
     ret -12
   end
-  fd = socknew 2 1 0
+  fd = pl_tcp_connect_nb ipv4 port
   if lt fd 0
     ret fd
   end
@@ -240,13 +206,30 @@ fn rt_tcp_connect_any ipv4 ulong port ulong to long
   put pl_opt 3 0
   ign = sockopt int fd 6 1 pl_opt 0 4
   ign2 = sockopt int fd 1 9 pl_opt 0 4
-  pl_fill_sa ipv4 port
-  cr = connect int fd pl_sa 0 16
-  if ne cr 0
+  dl = add pl_monons RT_CONN_TMO_NS
+  while true bound 64
+    now = pl_monons
+    if ge now dl
+      ign3 = fclose int fd
+      ret -110
+    end
+    wr = waitio int fd 4 long sub dl now
+    if eq wr -4
+      continue
+    end
+    if le wr 0
+      ign3 = fclose int fd
+      ret -110
+    end
+    pk = rt_peek_nb int fd
+    if or ge pk 0 eq pk -11
+      ret fd
+    end
     ign3 = fclose int fd
-    ret cr
+    ret pk
   end
-  ret fd
+  ign3 = fclose int fd
+  ret -110
 end
 
 note ---- CLI parsing ----
@@ -614,6 +597,8 @@ fn rt_strm_free s ulong to void
   put rt_tx_pos s 0
   put rt_tx_len s 0
   put rt_t0_ns s 0
+  put rt_send_win s 0
+  put rt_rx_drained s 0
 end
 
 fn rt_streams_reset to void
@@ -758,7 +743,7 @@ fn rt_seal_from_tmp ft ulong sid ulong aux ulong plen ulong to bool
 end
 
 fn rt_drain_ctl now ulong to bool
-  while and eq get rt_ctx_len 0 0 gt get rt_ctl_cnt 0 0 bound 256
+  while and eq get rt_ctx_len 0 0 gt get rt_ctl_cnt 0 0 bound 1024
     h = get rt_ctl_head 0
     ft = get rt_ctl_ft h
     sid = get rt_ctl_sid h
@@ -806,6 +791,14 @@ fn rt_strm_flush_tx s ulong to void
         put rt_tx_pos s 0
         put rt_tx_len s 0
       end
+      dr = add get rt_rx_drained s ulong w
+      put rt_rx_drained s dr
+      if or ge dr RT_WIN_UPDATE and eq get rt_tx_len s 0 gt dr 0
+        sid_w = get rt_sid s
+        if rt_ctl_push RT_F_WIN sid_w dr
+          put rt_rx_drained s 0
+        end
+      end
     else
       if ne w -11
         sid = get rt_sid s
@@ -841,7 +834,7 @@ fn rt_strm_append_tx s ulong plen ulong to bool
   base = mul s RT_STRM_TX_CAP
   if and gt pos 0 gt add ln plen RT_STRM_TX_CAP
     remn = sub ln pos
-    for i ulong remn bound 32768
+    for i ulong remn bound 65536
       put rt_tx_buf add base i get rt_tx_buf add base add pos i
     end
     pos = ulong 0
@@ -907,6 +900,8 @@ fn rt_handle_frame ft ulong sid ulong aux ulong plen ulong now ulong to bool
     put rt_tx_pos s 0
     put rt_tx_len s 0
     put rt_t0_ns s now
+    put rt_send_win s RT_INIT_WIN
+    put rt_rx_drained s 0
     ret true
   end
   sl = rt_find_sid sid
@@ -945,6 +940,14 @@ fn rt_handle_frame ft ulong sid ulong aux ulong plen ulong now ulong to bool
         rt_strm_free s
       end
     end
+    ret true
+  end
+  if eq ft RT_F_WIN
+    nw = add get rt_send_win s aux
+    if gt nw RT_INIT_WIN
+      nw = RT_INIT_WIN
+    end
+    put rt_send_win s nw
     ret true
   end
   if eq ft TN_F_CLOSE
@@ -1069,6 +1072,52 @@ fn rt_crx_step now ulong to bool
   ret true
 end
 
+fn rt_pump_one_in s ulong to long
+  fd = get rt_fd s
+  win = get rt_send_win s
+  want = RT_MAX_CHUNK
+  if lt win want
+    want = win
+  end
+  rn = long -5
+  while true bound 16
+    rrv = recv fd rt_tmp_pay 0 want RT_MSG_DW
+    if eq rrv -4
+      continue
+    end
+    rn = rrv
+    break
+  end
+  if gt rn 0
+    if ge ulong rn win
+      put rt_send_win s 0
+    else
+      put rt_send_win s sub win ulong rn
+    end
+    sid = get rt_sid s
+    put rt_rr_slot 0 rem add s 1 RT_MAX_STREAMS
+    if not rt_seal_from_tmp TN_F_DATA sid 0 ulong rn
+      ret -1
+    end
+    ret 1
+  end
+  if eq rn 0
+    put rt_in_eof s 1
+    sid = get rt_sid s
+    ign = rt_ctl_push TN_F_EOF sid 0
+    if and eq get rt_out_eof s 1 eq get rt_tx_len s 0
+      rt_strm_free s
+    end
+    ret 0
+  end
+  if ne rn -11
+    sid = get rt_sid s
+    ign = rt_ctl_push TN_F_CLOSE sid 0
+    rt_strm_free s
+  end
+  ret 0
+end
+
 fn rt_pump_local_in now ulong to bool
   if ne get rt_ctx_len 0 0
     ret true
@@ -1084,38 +1133,13 @@ fn rt_pump_local_in now ulong to bool
   rr = get rt_rr_slot 0
   for k ulong RT_MAX_STREAMS
     s = rem add rr k RT_MAX_STREAMS
-    if and eq get rt_st s RT_ST_OPEN eq get rt_in_eof s 0
-      fd = get rt_fd s
-      rn = long -5
-      while true bound 16
-        rrv = recv fd rt_tmp_pay 0 RT_MAX_CHUNK RT_MSG_DW
-        if eq rrv -4
-          continue
-        end
-        rn = rrv
-        break
+    if and eq get rt_st s RT_ST_OPEN and eq get rt_in_eof s 0 gt get rt_send_win s 0
+      pr = rt_pump_one_in s
+      if lt pr 0
+        ret false
       end
-      if gt rn 0
-        sid = get rt_sid s
-        put rt_rr_slot 0 rem add s 1 RT_MAX_STREAMS
-        if not rt_seal_from_tmp TN_F_DATA sid 0 ulong rn
-          ret false
-        end
+      if gt pr 0
         ret true
-      end
-      if eq rn 0
-        put rt_in_eof s 1
-        sid = get rt_sid s
-        ign = rt_ctl_push TN_F_EOF sid 0
-        if and eq get rt_out_eof s 1 eq get rt_tx_len s 0
-          rt_strm_free s
-        end
-      else
-        if ne rn -11
-          sid = get rt_sid s
-          ign = rt_ctl_push TN_F_CLOSE sid 0
-          rt_strm_free s
-        end
       end
     end
   end
@@ -1163,6 +1187,10 @@ fn rt_vps_accept_fwd fi ulong now ulong to void
       pl_close int cfd
       continue
     end
+    if ge get rt_ctl_cnt 0 sub RT_CTL_CAP 128
+      pl_close int cfd
+      continue
+    end
     if not rt_ctl_push TN_F_OPEN sid tport
       pl_close int cfd
       continue
@@ -1179,31 +1207,94 @@ fn rt_vps_accept_fwd fi ulong now ulong to void
     put rt_tx_pos s 0
     put rt_tx_len s 0
     put rt_t0_ns s now
+    put rt_send_win s RT_INIT_WIN
+    put rt_rx_drained s 0
   end
 end
 
-fn rt_vps_try_accept_carrier to void
+fn rt_hs_drop rc ulong to void
+  hfd = get rt_hs_fd 0
+  if ge hfd 0
+    pl_close hfd
+  end
+  put rt_hs_fd 0 -1
+  put rt_hs_pos 0 0
+  put rt_hs_t0 0 0
+  ul_eputs rt_vps_rej
+  ul_eput_u64 rc
+  ul_eputs ul_nl
+  ul_flush 2
+end
+
+fn rt_vps_try_accept_carrier now ulong to void
   lfd = get rt_lfd 0
   nfd = pl_tcp_accept_nb lfd
   if lt nfd 0
     ret
   end
-  pl_set_sock_opts int nfd true
-  rc = tn_handshake_server int nfd
-  if ne rc OMTN_OK
+  if ge get rt_hs_fd 0 0
     pl_close int nfd
-    ul_eputs rt_vps_rej
-    ul_eput_u64 rc
-    ul_eputs ul_nl
     ret
   end
-  if ge get rt_cfd 0 0
+  pl_set_sock_opts int nfd true
+  put rt_hs_fd 0 int nfd
+  put rt_hs_pos 0 0
+  put rt_hs_t0 0 now
+end
+
+fn rt_vps_hs_step rev ulong now ulong to void
+  hfd = get rt_hs_fd 0
+  if lt hfd 0
+    ret
+  end
+  if and ne and rev 24 0 eq and rev 1 0
+    rt_hs_drop OMTN_ERR_HANDSHAKE
+    ret
+  end
+  pos = get rt_hs_pos 0
+  if lt pos TN_HELLO_TOT
+    r = long -5
+    while true bound 8
+      rr = recv hfd rt_hs_buf pos sub TN_HELLO_TOT pos RT_MSG_DW
+      if eq rr -4
+        continue
+      end
+      r = rr
+      break
+    end
+    if gt r 0
+      pos = add pos ulong r
+      put rt_hs_pos 0 pos
+    else
+      if eq r -11
+        ret
+      end
+      rt_hs_drop OMTN_ERR_HANDSHAKE
+      ret
+    end
+  end
+  if lt pos TN_HELLO_TOT
+    ret
+  end
+  hbuf = new uchar 160 0
+  for i ulong TN_HELLO_TOT bound 160
+    put hbuf i get rt_hs_buf i
+  end
+  has_act = ge get rt_cfd 0 0
+  rc = tn_handshake_server_from_buf hfd hbuf has_act
+  if ne rc OMTN_OK
+    rt_hs_drop rc
+    ret
+  end
+  if has_act
     old = get rt_cfd 0
     pl_close old
     rt_streams_reset
   end
-  put rt_cfd 0 int nfd
-  now = pl_monons
+  put rt_hs_fd 0 -1
+  put rt_hs_pos 0 0
+  put rt_hs_t0 0 0
+  put rt_cfd 0 hfd
   put rt_last_rx_ns 0 now
   put rt_last_tx_ns 0 now
   put rt_last_ping_ns 0 now
@@ -1237,6 +1328,10 @@ fn rt_build_pollfds to ulong
   np = ulong 0
   if eq get rt_role 0 RT_ROLE_VPS
     np = rt_pfd_add np get rt_lfd 0 1 1 0
+    hfd = get rt_hs_fd 0
+    if ge hfd 0
+      np = rt_pfd_add np hfd 1 5 0
+    end
     fc = get rt_fwd_cnt 0
     for fi ulong fc bound 8
       np = rt_pfd_add np get rt_fwd_fd fi 1 2 fi
@@ -1260,8 +1355,10 @@ fn rt_build_pollfds to ulong
           ev = 4
         end
       else
-        if and and eq get rt_in_eof s 0 tx_free eq get rt_ctl_cnt 0 0
-          ev = or ev 1
+        if and tx_free eq get rt_in_eof s 0
+          if and eq get rt_ctl_cnt 0 0 gt get rt_send_win s 0
+            ev = or ev 1
+          end
         end
         if gt get rt_tx_len s 0
           ev = or ev 4
@@ -1290,15 +1387,10 @@ fn rt_tick_strm_ev idx ulong rev ulong to void
       end
     end
     if eq get rt_st idx RT_ST_OPEN
-      if ne and rev 24 0
-        if eq get rt_tx_len idx 0
-          sid = get rt_sid idx
-          ign = rt_ctl_push TN_F_EOF sid 0
-          put rt_in_eof idx 1
-          if eq get rt_out_eof idx 1
-            rt_strm_free idx
-          end
-        end
+      if and ne and rev 8 0 eq and rev 1 0
+        sid = get rt_sid idx
+        ign = rt_ctl_push TN_F_CLOSE sid 0
+        rt_strm_free idx
       end
     end
   end
@@ -1312,7 +1404,11 @@ fn rt_tick_event i ulong now ulong to bool
   kind = get rt_pfd_kind i
   idx = get rt_pfd_idx i
   if eq kind 1
-    rt_vps_try_accept_carrier
+    rt_vps_try_accept_carrier now
+    ret true
+  end
+  if eq kind 5
+    rt_vps_hs_step rev now
     ret true
   end
   if eq kind 2
@@ -1348,21 +1444,27 @@ end
 
 fn rt_tick_once to bool
   np = rt_build_pollfds
-  pfd = new uchar 1152 0
+  pfd = new uchar 2176 0
   pbytes = mul np 8
-  for pi ulong pbytes bound 1152
+  for pi ulong pbytes bound 2176
     put pfd pi get rt_pfd pi
   end
   nready = pl_pollfds pfd pbytes RT_POLL_NS
-  for pi ulong pbytes bound 1152
+  for pi ulong pbytes bound 2176
     put rt_pfd pi get pfd pi
   end
   now = pl_monons
   if gt nready 0
-    for i ulong np bound 144
+    for i ulong np bound 272
       if not rt_tick_event i now
         ret false
       end
+    end
+  end
+  if ge get rt_hs_fd 0 0
+    ht0 = get rt_hs_t0 0
+    if and gt now ht0 ge sub now ht0 RT_HS_TMO_NS
+      rt_hs_drop OMTN_ERR_HANDSHAKE
     end
   end
   cfd = get rt_cfd 0
@@ -1403,12 +1505,19 @@ end
 fn rt_run_vps bind_ip ulong bind_port ulong to int
   put rt_role 0 RT_ROLE_VPS
   put rt_cfd 0 -1
+  put rt_hs_fd 0 -1
+  put rt_hs_pos 0 0
+  put rt_hs_t0 0 0
   put rt_next_sid 0 1
   for s ulong RT_MAX_STREAMS
     put rt_fd s -1
   end
   lfd = rt_tcp_listen_any bind_ip bind_port
   if lt lfd 0
+    ul_eputs rt_vps_bind_err
+    ul_eput_u64 ulong sub 0 lfd
+    ul_eputs ul_nl
+    ul_flush 2
     ret int OMTN_ERR_SOCK
   end
   put rt_lfd 0 int lfd
@@ -1416,6 +1525,10 @@ fn rt_run_vps bind_ip ulong bind_port ulong to int
   for fi ulong fc bound 8
     f_lfd = rt_tcp_listen_any OMTN_IPV4_LOOPBACK get rt_fwd_lport fi
     if lt f_lfd 0
+      ul_eputs rt_vps_fwd_err
+      ul_eput_u64 ulong sub 0 f_lfd
+      ul_eputs ul_nl
+      ul_flush 2
       ret int OMTN_ERR_SOCK
     end
     put rt_fwd_fd fi int f_lfd
@@ -1449,6 +1562,7 @@ end
 fn rt_run_home vps_ip ulong vps_port ulong to int
   put rt_role 0 RT_ROLE_HOME
   put rt_cfd 0 -1
+  put rt_hs_fd 0 -1
   put rt_lfd 0 -1
   for s ulong RT_MAX_STREAMS
     put rt_fd s -1
