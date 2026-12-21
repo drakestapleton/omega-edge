@@ -1,0 +1,28 @@
+=== 1. MIRROR <40-HEX> & HISTORY -> 410 GONE (ZERO BACKEND HITS) ===
+  /drakestapleton/git/blob/6bcbdfb277bdc81b5ad6996b3fb005382a35c2ee/t/t3031.sh -> 410 close=True
+  /drakestapleton/CUDApp/blob/cfe378f671bd5da85e044d5efcc7c78b41f3fbf3/src/foo.c -> 410 close=True
+  /drakestapleton/sqlite/tree/c782f69abb255c3c2b2aaf9e241b88294531a4aa -> 410 close=True
+  /drakestapleton/git/commits/main -> 410 close=True
+  /drakestapleton/git/blame/main/foo.c -> 410 close=True
+PASS: all 5 mirror history paths returned 410 Connection: close with 0 backend hits
+=== 2. MIRROR LANDING / MAIN & FIRST-PARTY MAIN -> 200 OK ===
+  /drakestapleton/git -> 200 close=True
+  /drakestapleton/git/tree/main -> 200 close=True
+  /drakestapleton/omega-mv -> 200 close=True
+  /drakestapleton/omega-mv/blob/main/README.md -> 200 close=True
+PASS: mirror landing/main & first-party main all returned 200
+=== 3. CROSS-IP GLOBAL <40-HEX> BUCKET (8 DISTINCT PROXY IPS -> 429) ===
+  198.51.100.1 -> 200 close=True
+  198.51.100.2 -> 200 close=True
+  198.51.100.3 -> 200 close=True
+  198.51.100.4 -> 429 close=True
+  198.51.100.5 -> 429 close=True
+  198.51.100.6 -> 429 close=True
+  198.51.100.7 -> 429 close=True
+  198.51.100.8 -> 429 close=True
+  summary: 200=3 429=5
+PASS: cross-IP global <40-hex> bucket shed 5/8 rotating proxy IPs with 429 while /omega-mv stayed 200
+=== 4. omega-sni --sandbox --local-interplane ROUTES TO :4448 (NOT :18448) ===
+  interplane.io via --sandbox --local-interplane -> HTTP 200
+PASS: --local-interplane routed interplane.io straight to local :4448
+ALL M2 BOT-FARM SHIELD CHECKS PASSED

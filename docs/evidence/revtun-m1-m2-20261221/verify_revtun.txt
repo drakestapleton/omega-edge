@@ -1,0 +1,40 @@
+=== 1. SELFTEST ===
+PASS: selftest
+=== 2. KEYGEN & PERMISSIONS ===
+PASS: keygen (0600 key, 64-hex pub)
+=== 3. START LIVE LOOPBACK STACK ===
+PASS: OMTN01 mutual Ed25519+X25519 carrier UP
+=== 4. END-TO-END REAL TLS 1.3 HTTPS ACROSS ALL 4 DOMAINS (5 VHOSTS) ===
+  www.aienos.com -> HTTP 200 (111537 B)
+  aienos.com -> HTTP 301 (12 B)
+  interplane.io -> HTTP 200 (17152 B)
+  hopbot.org -> HTTP 200 (18557 B)
+  drakestapleton.com -> HTTP 301 (12 B)
+  www.drakestapleton.com -> HTTP 200 (80301 B)
+PASS: all 6 hostnames served real TLS 1.3 over omega-sni + OMTN01 + Spark omega-edge-v3
+=== 5. NEGATIVE CONTROL: UNKNOWN SNI DROPPED BEFORE TUNNEL ===
+  evil.example -> HTTP 000
+PASS: unknown SNI rejected
+=== 6. NEGATIVE CONTROL: SSRF DISALLOWED PORT (22) REFUSED BY HOME ===
+PASS: SSRF guard refused port 22 (zero SSH banner leaked)
+=== 7. NEGATIVE CONTROL: UNAUTHORIZED PEER KEY REJECTED ===
+PASS: unauthorized Ed25519 peer rejected fail-closed
+=== 8. NEGATIVE CONTROL: 1-BIT WIRE TAMPER ON ENCRYPTED FRAME ===
+PASS: 1-bit ciphertext tamper immediately tore down OMTN01 carrier
+=== 9. PROXY v1 CLIENT IP HEADER PRESERVED END-TO-END ===
+PASS: PROXY TCP4 header and full-duplex payload preserved byte-for-byte
+=== 10. CONCURRENCY / MULTI-STREAM CHECK (8 PARALLEL REQUESTS) ===
+PASS: 8 concurrent multiplexed streams -> HTTP 200
+=== 11. LIVE-CARRIER ATTACKER (SILENT 0-BYTE + UNAUTH PEER) ===
+PASS: live carrier survived silent 0-byte + unauthorized peer (HTTP 200 in 0s, 0 drops)
+=== 12. SLOW-CLIENT WAN BACKPRESSURE (50 KiB/s + 6 MiB STREAM) ===
+  https direct=111537B slow=111537B code=200
+  6 MiB slow-reader exact match (6291456 B)
+PASS: slow-client 50 KiB/s + 6 MiB stalled-reader backpressure exact SHA-256
+=== 13. POLLHUP SHORT-RESPONSE TEST (10x Connection: close 301) ===
+PASS: 20/20 short Connection: close 301 responses delivered intact
+=== 14. hs.aienos.com CLEAN REJECT (NO DEAD PI IP) ===
+PASS: hs.aienos.com dropped cleanly in 0s
+=== 15. omega-http80-a64linux LOOPBACK CHECK ===
+PASS: omega-http80-a64linux 301/421 checks passed
+ALL REVTUN M1 LOOPBACK & ADVERSARIAL CHECKS PASSED

@@ -113,6 +113,8 @@ text t_arg_idlems "--idle-ms"
 text t_arg_localip "--local-interplane"
 text t_msg_sandbox " mode=sandbox"
 text t_msg_bindany " bind=0.0.0.0"
+text t_arg_workers "--workers"
+text t_msg_workers " workers="
 
 note ---- basic byte & pollfd helpers ----
 
@@ -1274,8 +1276,6 @@ fn log_started port ulong perip ulong to void
   x = write 2 g_log 0 p
 end
 
-text t_arg_workers "--workers"
-text t_msg_workers " workers="
 
 fn raise_nofile to void
   rl = new uchar 32 0

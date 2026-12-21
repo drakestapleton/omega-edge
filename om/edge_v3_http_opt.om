@@ -262,6 +262,30 @@ text ev_t_text_md "text/markdown"
 text ev_t_link_pre "Link: <https://www.aienos.com"
 text ev_t_link_suf ">; rel=\"canonical\""
 
+text ev_ext_html ".html"
+text ev_ext_css ".css"
+text ev_ext_js ".js"
+text ev_ext_json ".json"
+text ev_ext_md ".md"
+text ev_ext_svg ".svg"
+text ev_ext_png ".png"
+text ev_ext_jpg ".jpg"
+text ev_ext_jpeg ".jpeg"
+text ev_ext_webp ".webp"
+text ev_ext_ico ".ico"
+text ev_ext_xml ".xml"
+text ev_ext_woff2 ".woff2"
+text ev_ext_mp3 ".mp3"
+text ev_ext_wav ".wav"
+text ev_ext_pdf ".pdf"
+text ev_ext_txt ".txt"
+text ev_ext_om ".om"
+text ev_ext_sh ".sh"
+text ev_ext_tsv ".tsv"
+text ev_ext_tex ".tex"
+text ev_ext_log ".log"
+text ev_ext_sha ".sha256"
+
 note ---- General string/byte helpers ----
 
 fn ev_lower c uchar to uchar
@@ -1464,29 +1488,6 @@ fn ev_pends plen ulong t view uchar * to bool
   ret true
 end
 
-text ev_ext_html ".html"
-text ev_ext_css ".css"
-text ev_ext_js ".js"
-text ev_ext_json ".json"
-text ev_ext_md ".md"
-text ev_ext_svg ".svg"
-text ev_ext_png ".png"
-text ev_ext_jpg ".jpg"
-text ev_ext_jpeg ".jpeg"
-text ev_ext_webp ".webp"
-text ev_ext_ico ".ico"
-text ev_ext_xml ".xml"
-text ev_ext_woff2 ".woff2"
-text ev_ext_mp3 ".mp3"
-text ev_ext_wav ".wav"
-text ev_ext_pdf ".pdf"
-text ev_ext_txt ".txt"
-text ev_ext_om ".om"
-text ev_ext_sh ".sh"
-text ev_ext_tsv ".tsv"
-text ev_ext_tex ".tex"
-text ev_ext_log ".log"
-text ev_ext_sha ".sha256"
 
 fn ev_put_mime p ulong plen ulong to ulong
   if ev_pends plen ev_ext_html
