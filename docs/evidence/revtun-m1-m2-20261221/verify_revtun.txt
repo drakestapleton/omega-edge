@@ -26,7 +26,7 @@ PASS: PROXY TCP4 header and full-duplex payload preserved byte-for-byte
 === 10. CONCURRENCY / MULTI-STREAM CHECK (8 PARALLEL REQUESTS) ===
 PASS: 8 concurrent multiplexed streams -> HTTP 200
 === 11. LIVE-CARRIER ATTACKER (SILENT 0-BYTE + UNAUTH PEER) ===
-PASS: live carrier survived silent 0-byte + unauthorized peer (HTTP 200 in 0s, 0 drops)
+PASS: live carrier survived silent 0-byte + unauthorized peer (HTTP 200 in 1s, 0 drops)
 === 12. SLOW-CLIENT WAN BACKPRESSURE (50 KiB/s + 6 MiB STREAM) ===
   https direct=111537B slow=111537B code=200
   6 MiB slow-reader exact match (6291456 B)

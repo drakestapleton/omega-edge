@@ -22,6 +22,11 @@ const X25_T1 ulong 224
 const X25_T2 ulong 240
 const X25_A24 ulong 256
 
+global shs_fill ulong 1
+global shs_tot ulong 1
+global shs_state uint 8
+global shs_buf uchar 64
+
 fn x25_cswap w edit ulong 1024 sw ulong a ulong b ulong to void
 mask = mul sw 18446744073709551615
 for i ulong 16
@@ -132,10 +137,6 @@ end
 
 note ---- Streaming FIPS 180-4 SHA-256 (reusing sh_k / sh_h / sh_pad / sh_blk from sha256.om) ----
 
-global shs_fill ulong 1
-global shs_tot ulong 1
-global shs_state uint 8
-global shs_buf uchar 64
 
 fn shs_init to void
 sh_init

@@ -201,7 +201,7 @@ end
 end
 
 note one SHA-512 compression (section 6.4.2 steps 1-4); w[0..16) holds the block on entry
-fn s512blk h edit ulong 8 w edit ulong 80 k view ulong 80 to void
+fn s512exp w edit ulong 80 to void
 for i ulong 64
 t = add i 16
 v = s512ss1 get w sub t 2
@@ -210,6 +210,10 @@ v = add v s512ss0 get w sub t 15
 v = add v get w i
 put w t v
 end
+end
+
+fn s512blk h edit ulong 8 w edit ulong 80 k view ulong 80 to void
+s512exp w
 a = get h 0
 b = get h 1
 c = get h 2
