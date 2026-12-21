@@ -332,4 +332,95 @@ H80_EV=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" -H "Host: evil.example" "h
 [ "$H80_EV" = "421" ] || { echo "FAIL h80 evil.example: $H80_EV"; exit 1; }
 echo "PASS: omega-http80-a64linux 301/421 checks passed"
 
+echo "=== 16. HALF-CLOSE STREAM REAP REGRESSION (16x CLOSE-WAIT LEAK TEST) ==="
+./bin/omega-revtun-a64linux vps 127.0.0.1:28493 \
+  --key "$TD/vps.key" --allow-peer "$TD/home.pub" \
+  --fwd 28496:28497 \
+  > "$TD/vps5.log" 2>&1 &
+VPS5_PID=$!
+./bin/omega-revtun-a64linux home 127.0.0.1:28493 \
+  --key "$TD/home.key" --allow-peer "$TD/vps.pub" \
+  --allow-port 28497 \
+  > "$TD/home5.log" 2>&1 &
+HOME5_PID=$!
+for i in $(seq 1 40); do
+  if grep -q "HOME CARRIER UP" "$TD/home5.log" 2>/dev/null && grep -q "VPS CARRIER UP" "$TD/vps5.log" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
+grep -q "HOME CARRIER UP" "$TD/home5.log" || { echo "FAIL: test16 carrier did not come up"; exit 1; }
+python3 - "$HOME5_PID" "$VPS5_PID" << 'PY16'
+import os, socket, sys, threading, time
+
+hpid, vpid = int(sys.argv[1]), int(sys.argv[2])
+def fdcnt(pid):
+    return len(os.listdir(f"/proc/{pid}/fd"))
+
+base_h = fdcnt(hpid)
+base_v = fdcnt(vpid)
+
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", 28497))
+srv.listen(64)
+stop = False
+def serve():
+    while not stop:
+        srv.settimeout(0.5)
+        try:
+            c, _ = srv.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        try:
+            c.sendall(b"OK\n")
+        finally:
+            c.close()
+
+th = threading.Thread(target=serve, daemon=True)
+th.start()
+
+leaked = []
+for _ in range(16):
+    c = socket.create_connection(("127.0.0.1", 28496), timeout=3)
+    c.settimeout(3)
+    data = c.recv(16)
+    assert data == b"OK\n", f"unexpected data: {data!r}"
+    # Intentionally do NOT close c: backend already sent FIN (half-closed stream).
+    leaked.append(c)
+
+time.sleep(0.5)
+peak_h = fdcnt(hpid)
+peak_v = fdcnt(vpid)
+# Wait past RT_HALF_CLOSE_NS (5s) for reaper to reclaim all 16 half-closed streams.
+deadline = time.time() + 8.0
+while time.time() < deadline:
+    if fdcnt(hpid) <= base_h and fdcnt(vpid) <= base_v:
+        break
+    time.sleep(0.25)
+
+after_h = fdcnt(hpid)
+after_v = fdcnt(vpid)
+for c in leaked:
+    c.close()
+
+# Verify a fresh 17th stream succeeds cleanly after reap.
+c17 = socket.create_connection(("127.0.0.1", 28496), timeout=3)
+c17.settimeout(3)
+d17 = c17.recv(16)
+c17.close()
+stop = True
+srv.close()
+
+assert d17 == b"OK\n", f"post-reap stream failed: {d17!r}"
+assert after_h <= base_h, f"FAIL home leaked half-closed fds: base={base_h} peak={peak_h} after={after_h}"
+assert after_v <= base_v, f"FAIL vps leaked half-closed fds: base={base_v} peak={peak_v} after={after_v}"
+print(f"  reaped 16 half-closed streams: home fds {base_h}->{peak_h}->{after_h}, vps fds {base_v}->{peak_v}->{after_v}")
+PY16
+kill "$HOME5_PID" "$VPS5_PID" 2>/dev/null || true
+wait "$HOME5_PID" "$VPS5_PID" 2>/dev/null || true
+echo "PASS: half-closed stream reaper reclaimed all 16 slots"
+
 echo "ALL REVTUN M1 LOOPBACK & ADVERSARIAL CHECKS PASSED"
