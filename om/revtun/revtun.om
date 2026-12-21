@@ -9,6 +9,7 @@ note   omega-revtun home <vps_ip:port> --key <home.key> --allow-peer <vps.pub> -
 
 const RT_MAX_STREAMS ulong 512
 const RT_MAX_FWD ulong 8
+const RT_MAX_PER_FWD ulong 320
 const RT_MAX_ALLOW_PORTS ulong 16
 const RT_MAX_CHUNK ulong 16384
 const RT_STRM_TX_CAP ulong 32768
@@ -37,7 +38,7 @@ const RT_PING_NS ulong 15000000000
 const RT_IDLE_NS ulong 45000000000
 const RT_CONN_TMO_NS ulong 5000000000
 const RT_STRM_IDLE_NS ulong 30000000000
-const RT_HALF_CLOSE_NS ulong 5000000000
+const RT_HALF_CLOSE_NS ulong 2000000000
 
 const RT_ROLE_HOME ulong 0
 const RT_ROLE_VPS ulong 1
@@ -95,6 +96,7 @@ global rt_fwd_cnt ulong 1
 global rt_fwd_lport ulong 8
 global rt_fwd_tport ulong 8
 global rt_fwd_fd int 8
+global rt_fwd_act ulong 8
 
 global rt_aport_cnt ulong 1
 global rt_aport_list ulong 16
@@ -110,6 +112,7 @@ global rt_tx_len ulong 512
 global rt_t0_ns ulong 512
 global rt_send_win ulong 512
 global rt_rx_drained ulong 512
+global rt_strm_fi ulong 512
 global rt_tx_buf uchar 16777216
 
 global rt_crx_buf uchar 32816
@@ -601,11 +604,21 @@ fn rt_strm_free s ulong to void
   put rt_t0_ns s 0
   put rt_send_win s 0
   put rt_rx_drained s 0
+  sfi = get rt_strm_fi s
+  if lt sfi RT_MAX_FWD
+    if gt get rt_fwd_act sfi 0
+      put rt_fwd_act sfi sub get rt_fwd_act sfi 1
+    end
+  end
+  put rt_strm_fi s 255
 end
 
 fn rt_streams_reset to void
   for s ulong RT_MAX_STREAMS
     rt_strm_free s
+  end
+  for fi ulong RT_MAX_FWD
+    put rt_fwd_act fi 0
   end
   put rt_crx_pos 0 0
   put rt_crx_need 0 TN_HDR_LEN
@@ -694,19 +707,19 @@ fn rt_ctx_flush now ulong to bool
   ret false
 end
 
-fn rt_seal_copy_ctx frame view uchar 32816 tot ulong to void
-  for i ulong tot bound 32816
+fn rt_seal_copy_ctx frame view uchar 16448 tot ulong to void
+  for i ulong tot bound 16448
     put rt_ctx_buf i get frame i
   end
 end
 
-fn rt_seal_copy_pay frame edit uchar 32816 plen ulong to void
+fn rt_seal_copy_pay frame edit uchar 16448 plen ulong to void
   for i ulong plen bound 16384
     put frame add 24 i get rt_tmp_pay i
   end
 end
 
-fn rt_seal_aead frame edit uchar 32816 seq ulong ct_len ulong to bool
+fn rt_seal_aead frame edit uchar 16448 seq ulong ct_len ulong to bool
   kn = new uchar 44 0
   aad = new uchar 16 0
   tn_build_kn true seq kn
@@ -728,7 +741,7 @@ fn rt_seal_from_tmp ft ulong sid ulong aux ulong plen ulong to bool
   if ge seq 4294967295
     ret false
   end
-  frame = new uchar 32816 0
+  frame = new uchar 16448 0
   ct_len = add add TN_INNER_HDR plen 16
   tn_write_hdr frame TN_MT_ENC and seq 4294967295 ct_len
   ul_put_u64le frame 16 tn_pack_ih_sid ft sid aux
@@ -910,6 +923,7 @@ fn rt_handle_frame ft ulong sid ulong aux ulong plen ulong now ulong to bool
     put rt_t0_ns s now
     put rt_send_win s RT_INIT_WIN
     put rt_rx_drained s 0
+    put rt_strm_fi s 255
     ret true
   end
   sl = rt_find_sid sid
@@ -995,7 +1009,7 @@ fn rt_crx_check_hdr to bool
   ret true
 end
 
-fn rt_crx_aead_open frame edit uchar 32816 exp ulong cl ulong to bool
+fn rt_crx_aead_open frame edit uchar 16448 exp ulong cl ulong to bool
   kn = new uchar 44 0
   aad = new uchar 16 0
   tn_build_kn false exp kn
@@ -1009,34 +1023,37 @@ fn rt_crx_aead_open frame edit uchar 32816 exp ulong cl ulong to bool
   ret eq rc 0
 end
 
-fn rt_crx_stage_pay pay view uchar 32768 plen ulong to void
+fn rt_crx_stage_from_frame frame view uchar 16448 plen ulong to void
   for i ulong plen bound 16384
-    put rt_tmp_pay i get pay i
+    put rt_tmp_pay i get frame add 24 i
   end
 end
 
 fn rt_crx_open_one need ulong now ulong to bool
-  frame = new uchar 32816 0
-  meta = new ulong 5 0
-  pay = new uchar 32768 0
+  if gt need 16448
+    ret false
+  end
+  frame = new uchar 16448 0
   cl = sub need TN_HDR_LEN
-  for i ulong need bound 32816
+  for i ulong need bound 16448
     put frame i get rt_crx_buf i
   end
   exp = get tn_rx_seq 0
   if not rt_crx_aead_open frame exp cl
     ret false
   end
-  tn_unpack_inner frame cl meta pay
+  ft = ulong get frame 16
+  sid = ul_get_u16 frame 18
+  aux = ul_get_u32 frame 20
+  plen = sub sub cl 16 TN_INNER_HDR
   put tn_rx_seq 0 add exp 1
   put rt_crx_pos 0 0
   put rt_crx_need 0 TN_HDR_LEN
-  plen = get meta 4
   if gt plen RT_MAX_CHUNK
     ret false
   end
-  rt_crx_stage_pay pay plen
-  ret rt_handle_frame get meta 0 get meta 2 get meta 3 plen now
+  rt_crx_stage_from_frame frame plen
+  ret rt_handle_frame ft sid aux plen now
 end
 
 fn rt_crx_step now ulong to bool
@@ -1164,6 +1181,10 @@ fn rt_vps_accept_fwd fi ulong now ulong to void
       pl_close int cfd
       continue
     end
+    if and gt get rt_fwd_cnt 0 1 ge get rt_fwd_act fi RT_MAX_PER_FWD
+      pl_close int cfd
+      continue
+    end
     sl = rt_alloc_slot
     if lt sl 0
       pl_close int cfd
@@ -1196,6 +1217,8 @@ fn rt_vps_accept_fwd fi ulong now ulong to void
     put rt_t0_ns s now
     put rt_send_win s RT_INIT_WIN
     put rt_rx_drained s 0
+    put rt_strm_fi s fi
+    put rt_fwd_act fi add get rt_fwd_act fi 1
   end
 end
 
