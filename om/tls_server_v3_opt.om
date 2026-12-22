@@ -70,8 +70,9 @@ global g_ts_prelen ulong 2
 text ts_t_pem_c0 "-----BEGIN CERTIFICATE-----"
 text ts_t_pem_c1 "-----END CERTIFICATE-----"
 text ts_t_pem_k0 "-----BEGIN "
-text ts_t_pem_sec1_sfx "EC PRIVATE KEY-----"
-text ts_t_pem_p8_sfx "PRIVATE KEY-----"
+text ts_t_pem_ec "EC "
+text ts_t_pem_priv "PRIVATE "
+text ts_t_pem_kt "KEY-----"
 text ts_t_pem_k1 "-----END "
 text ts_t_tls13 "tls13 "
 text ts_t_lab_der "derived"
@@ -496,25 +497,40 @@ end
 
 note Offset just past the BEGIN line of the one SEC1 or PKCS#8 private key in pem[0..n), or 0 when there is
 note none or more than one. Other blocks (EC PARAMETERS, certificates) are skipped; ENCRYPTED never matches.
-fn ts_find_pem_hdr buf view uchar * start ulong n ulong sfx view uchar * to long
+fn ts_match_at buf view uchar * pos ulong n ulong pat view uchar * to bool
+  pl = len pat
+  if gt add pos pl n
+    ret false
+  end
+  for j ulong pl bound 32
+    if ne get buf add pos j get pat j
+      ret false
+    end
+  end
+  ret true
+end
+
+fn ts_find_pem_hdr buf view uchar * start ulong n ulong want_ec ulong to long
   plen = len ts_t_pem_k0
-  slen = len sfx
+  elen = len ts_t_pem_ec
+  prlen = len ts_t_pem_priv
   cur = start
   while lt cur n bound 65536
     p = ts_find_pat buf cur n ts_t_pem_k0
     if lt p 0
       ret -1
     end
-    after = add ulong p plen
-    if le add after slen n
-      ok = true
-      for j ulong slen bound 64
-        if ne get buf add after j get sfx j
-          ok = false
-          break
-        end
+    pos = add ulong p plen
+    ok = true
+    if ne want_ec 0
+      if not ts_match_at buf pos n ts_t_pem_ec
+        ok = false
+      else
+        pos = add pos elen
       end
-      if ok
+    end
+    if and ok ts_match_at buf pos n ts_t_pem_priv
+      if ts_match_at buf add pos prlen n ts_t_pem_kt
         ret p
       end
     end
@@ -524,8 +540,8 @@ fn ts_find_pem_hdr buf view uchar * start ulong n ulong sfx view uchar * to long
 end
 
 fn ts_pem_key_body pem view uchar * n ulong to ulong
-  p = ts_find_pem_hdr pem 0 n ts_t_pem_sec1_sfx
-  q = ts_find_pem_hdr pem 0 n ts_t_pem_p8_sfx
+  p = ts_find_pem_hdr pem 0 n 1
+  q = ts_find_pem_hdr pem 0 n 0
   if and ge p 0 ge q 0
     ret 0
   end
@@ -536,7 +552,7 @@ fn ts_pem_key_body pem view uchar * n ulong to ulong
     ret 0
   end
   bs = ts_skip_line pem ulong p n
-  if or ge ts_find_pem_hdr pem bs n ts_t_pem_sec1_sfx 0 ge ts_find_pem_hdr pem bs n ts_t_pem_p8_sfx 0
+  if or ge ts_find_pem_hdr pem bs n 1 0 ge ts_find_pem_hdr pem bs n 0 0
     ret 0
   end
   ret bs
