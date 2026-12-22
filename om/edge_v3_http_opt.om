@@ -298,6 +298,43 @@ text ev_ext_sha ".sha256"
 
 note ---- General string/byte helpers ----
 
+
+note Hoisted declarations (strict omega-inspector decl_after_fn=0)
+text ev_t_wk_agora "/.well-known/agora"
+text ev_t_wk_sec "/.well-known/security.txt"
+text ev_t_ip_dotgh "/drakestapleton/.github"
+text ev_t_ip_dotgh_s "/drakestapleton/.github/"
+text ev_t_rel_wk_agora ".well-known/agora"
+text ev_t_rel_wk_sec ".well-known/security.txt"
+text ev_ext_html ".html"
+text ev_ext_css ".css"
+text ev_ext_js ".js"
+text ev_ext_json ".json"
+text ev_ext_md ".md"
+text ev_ext_svg ".svg"
+text ev_ext_png ".png"
+text ev_ext_jpg ".jpg"
+text ev_ext_jpeg ".jpeg"
+text ev_ext_webp ".webp"
+text ev_ext_ico ".ico"
+text ev_ext_xml ".xml"
+text ev_ext_woff2 ".woff2"
+text ev_ext_mp3 ".mp3"
+text ev_ext_wav ".wav"
+text ev_ext_pdf ".pdf"
+text ev_ext_txt ".txt"
+text ev_ext_om ".om"
+text ev_ext_sh ".sh"
+text ev_ext_tsv ".tsv"
+text ev_ext_tex ".tex"
+text ev_ext_log ".log"
+text ev_ext_sha ".sha256"
+text ev_ext_bib ".bib"
+text ev_ext_cff ".cff"
+text ev_ext_swift ".swift"
+text ev_ext_sums_s "/sha256sums"
+text ev_ext_sums "sha256sums"
+
 fn ev_lower c uchar to uchar
   if and ge c 65 le c 90
     ret add c 32
@@ -1110,12 +1147,6 @@ fn ev_hex_eq_ci c uchar target uchar to bool
   ret eq ev_lower c target
 end
 
-text ev_t_wk_agora "/.well-known/agora"
-text ev_t_wk_sec "/.well-known/security.txt"
-text ev_t_ip_dotgh "/drakestapleton/.github"
-text ev_t_ip_dotgh_s "/drakestapleton/.github/"
-text ev_t_rel_wk_agora ".well-known/agora"
-text ev_t_rel_wk_sec ".well-known/security.txt"
 
 fn ev_dot_allowed_at u0 ulong q1 ulong i ulong to bool
   plen = sub q1 u0

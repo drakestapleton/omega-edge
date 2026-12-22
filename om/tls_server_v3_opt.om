@@ -95,6 +95,13 @@ text ts_t_sni_loc "localhost"
 
 note ---- PEM Base64 & ASN.1 DER ECDSA P-256 key/cert loaders ----
 
+
+note Hoisted declarations (strict omega-inspector decl_after_fn=0)
+const TS_SPKI_W0 ulong 0x3059301306072a86
+const TS_SPKI_W1 ulong 0x48ce3d020106082a
+const TS_SPKI_W2 ulong 0x8648ce3d03010703
+const TS_SPKI_W3 ulong 0x420004
+
 fn ts_b64_val c uchar to long
   if and ge c 65 le c 90
     ret long sub c 65
@@ -552,10 +559,6 @@ note ---- certificate and private key pairing (startup, public data only) ----
 note The leaf (first PEM certificate) must carry exactly the P-256 public key derived from the loaded
 note private key. SPKI for P-256 is a fixed 91-byte DER value (RFC 5480): the 27 bytes below, then X, Y.
 
-const TS_SPKI_W0 ulong 0x3059301306072a86
-const TS_SPKI_W1 ulong 0x48ce3d020106082a
-const TS_SPKI_W2 ulong 0x8648ce3d03010703
-const TS_SPKI_W3 ulong 0x420004
 
 fn ts_be_bytes buf view uchar * p ulong n ulong to ulong
   v = ulong 0
