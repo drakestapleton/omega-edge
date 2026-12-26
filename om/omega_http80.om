@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omega-http80: 100% Pure Seeded-OM-2 Port-80 ACME HTTP-01 + HTTPS 301 Redirector
 note Zero C, zero gcc, zero libc, zero heap, O_NOFOLLOW containment on every ACME path component.
 note CLI: omega-http80 <port> <acme_webroot> [--bind-any|--bind-loopback]

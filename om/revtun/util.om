@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note src/util.om
 note Pure seeded OM-2 utilities for omega-tunnel (OMTN01):
 note   - Little-endian integer encoding/decoding

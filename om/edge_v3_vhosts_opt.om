@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/edge_v3_vhosts.om: Full vhost routing (aienos, apex, interplane, hopbot) + CLI & parent loop.
 
 const MODE_AIENOS ulong 1

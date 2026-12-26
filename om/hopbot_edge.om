@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/hopbot_edge.om: Pure seeded-OM-2 TLS 1.3 Static O_NOFOLLOW Edge Server (hopbot.org sandbox)
 
 global g_he_root uchar 256

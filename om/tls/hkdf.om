@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/tls/hkdf.om: HMAC-SHA256/384/512 (RFC 2104, FIPS 198-1) streaming and HKDF (RFC 5869) as an
 note OM-2 library unit (no om2 line, no main, no globals). Needs om/tls/sha2.om in the same unit.
 note Functions hmac_*, hkdf_*.

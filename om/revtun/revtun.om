@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/revtun/revtun.om: Pure seeded OM-2 reverse-multiplexed OMTN01 TCP tunnel (Option A VPS front door).
 note Zero C, zero libc, zero heap, bounded static tables, mutual Ed25519 + X25519 + ChaCha20-Poly1305.
 note Subcommands:

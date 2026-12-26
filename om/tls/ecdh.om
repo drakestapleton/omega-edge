@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/tls/ecdh.om: constant-time ECDH (ECC CDH primitive, NIST SP 800-56A Rev. 3 section 5.7.1.2)
 note on NIST P-256 and P-384, for the TLS 1.3 key_share groups secp256r1 (23) and secp384r1 (24).
 note Library unit (no om2 line, no main), composed after ec.om. Module code ECD: functions ecdh_*

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/chacha_fast.om: Constant-time register-hot pure seeded-OM-2 RFC 8439 AEAD_CHACHA20_POLY1305.
 note Zero C, zero libc, zero per-round/per-block function calls, direct in-place XOR and zero-copy Poly1305.
 note Compatible with om/tls/chacha.om (distinct ccf_* symbols; exposes ccf_aead_seal_core / ccf_aead_open_core).

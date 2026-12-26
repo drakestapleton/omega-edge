@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note aesgcm.om: AES (FIPS 197) and AES-GCM (NIST SP 800-38D) for om/tls, module code AG.
 note Library unit: no om2 line, no fn main, no mutable globals. The build writes `om2`, the om/tls
 note library files, then a program.

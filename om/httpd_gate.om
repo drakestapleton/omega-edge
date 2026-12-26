@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note httpd_gate.om: pure seeded OM-2 adversarial & functional verification gate for omega-httpd
 note Runs 9 live TCP + cryptographic tests against a running omega-httpd instance:
 note   G1: FIPS 180-4 SHA-256 KAT ("", "abc") + live /proof cryptographic receipt verification

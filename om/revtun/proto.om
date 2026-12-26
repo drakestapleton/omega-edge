@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note src/proto.om
 note Pure seeded OM-2 OMTN01 Encrypted TCP Tunnel Protocol:
 note   - Mutual RFC 8032 Ed25519 authentication against explicit pinned 32B pubkey allowlist

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note x25519.om: X25519 (RFC 7748 section 5) for the om/tls TLS 1.3 client (RFC 8446 section 7.4.2).
 note Library unit (module code XC): functions and consts only, no om2 line, no main, no globals.
 note

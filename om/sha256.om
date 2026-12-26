@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note seed/ng/sha256.om: FIPS 180-4 SHA-256 over sh_dat[0..n) for the ng build and witness tools
 note (ngbuild.om, ngcheck.om). Program mode, OM-1, no fn main; prefix sh_. Owner: ng-ir lane.
 note om/sha256/sha256-om2.om cannot be composed into a program unit (its export fn is error 9 there).

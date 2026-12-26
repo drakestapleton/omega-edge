@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/ecdsa_sign.om: Constant-time NIST P-256 ECDSA signing with RFC 6979 (HMAC-SHA256)
 note deterministic nonces + canonical ASN.1 DER encoder for TLS 1.3 server CertificateVerify
 note (signature scheme ecdsa_secp256r1_sha256 = 0x0403).

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note sha512.om: SHA-512 (FIPS 180-4 section 6.4) as a library unit: functions only, no main, no
 note globals. Every function name starts with s512.
 note

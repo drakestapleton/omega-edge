@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omega-httpd: pure seeded OM-2 high-performance HTTP/1.1 API server
 note Single-process nonblocking multiplexed ppoll (pollfds) event loop, zero libc, zero heap,
 note pre-rendered static response templates, HTTP/1.1 Keep-Alive + Pipelining, TCP_NODELAY,

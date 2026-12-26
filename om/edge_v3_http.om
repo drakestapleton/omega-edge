@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/edge_v3_http.om: PROXY v1 parser, hardened HTTP/1.1 parser, O_NOFOLLOW static server,
 note unbuffered SSE reverse proxy, and memfd-buffered forged proxy.
 

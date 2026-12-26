@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/edge_v3_worker_opt.om: Multi-worker SO_REUSEPORT non-blocking pollfds TLS 1.3 + HTTP/1.1 Keep-Alive engine.
 note 512 concurrent TLS 1.3 slots per worker (x4 workers = 2,048 concurrent TLS 1.3 sessions on Pi 5),
 note coalesced Server Flight, coalesced 16,384 B in-place TLS 1.3 records, zero-copy L1D-hot write path,

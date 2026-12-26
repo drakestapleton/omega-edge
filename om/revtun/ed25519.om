@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note ed25519.om: Ed25519 signature verification (RFC 8032 section 5.1.7), verification only.
 note Two rule sets, chosen by mode: 0 strict = Go crypto/ed25519.Verify, 1 consensus = ZIP 215 as in
 note github.com/hdevalence/ed25519consensus. Needs the sibling unit om/sha512/sha512.om (s512pre)

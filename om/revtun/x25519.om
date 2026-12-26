@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note src/crypto/x25519.om
 note Pure seeded OM-2 RFC 7748 X25519 ECDH (reusing GF(2^255-19) arithmetic from ed25519.om)
 note and streaming FIPS 180-4 SHA-256 (reusing sh_k / sh_blk / sh_h from sha256.om).

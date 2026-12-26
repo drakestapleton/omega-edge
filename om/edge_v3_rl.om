@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/edge_v3_rl.om: Parent-brokered per-IP rate-limiter, concurrency caps, and bounded fork() pool.
 note Zero SIGPIPE (uses AF_INET loopback socket + send MSG_NOSIGNAL), authenticated by 64-bit CSPRNG token.
 

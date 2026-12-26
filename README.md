@@ -230,7 +230,7 @@ kill "$SRV_PID" && rm -rf "$TMP"
 
 ```text
 omega-edge/
-├── LICENSE                                      # Apache-2.0
+├── LICENSE                                      # MIT License
 ├── README.md                                    # This document
 ├── om/
 │   ├── tls/{sha2,hkdf,x25519,aesgcm,chacha,ec,ecdh}.om  # Pure-OM-2 TLS 1.3 crypto primitives
@@ -263,4 +263,4 @@ omega-edge/
 
 ## License
 
-Apache License 2.0 — see [`LICENSE`](LICENSE).
+MIT License — see [`LICENSE`](LICENSE).

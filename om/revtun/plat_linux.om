@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note src/plat_linux.om
 note Pure seeded OM-2 Linux AArch64 platform layer for omega-tunnel (OMTN01).
 note Uses direct omc Linux AArch64 host words (zero libc, zero C, static ELF).

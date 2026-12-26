@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omega-sni: Pure seeded OM-2 Layer-4 TLS SNI Passthrough Router + PROXY v1 + Per-IP Cap
 note Zero C, zero libc, zero heap, bounded static tables, fail-closed on unknown/malformed SNI.
 note Parity with Spark /etc/nginx/stream.d/sni-router.conf on sandbox loopback (default 127.0.0.1:18443).

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note om/tls_server.om: Pure seeded-OM-2 RFC 8446 TLS 1.3 Server Handshake, PEM Cert/Key Loader,
 note and Bidirectional AEAD Record Layer (AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305).
 note Composed after: om/tls/{sha2,hkdf,x25519,aesgcm,chacha,ec,ecdh}.om + om/ecdsa_sign.om.
