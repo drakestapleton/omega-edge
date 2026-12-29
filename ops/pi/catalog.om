@@ -1,12 +1,12 @@
 note SPDX-License-Identifier: MIT
 note Static sitemap and public catalog share one projection. No project ids, paths or descriptions.
 text sthead "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
-text stloc "  <url><loc>https://interplane.io/"
+text stloc "  <url><loc>https://forge.example/"
 text stend "</loc></url>"
 text author "drakestapleton/"
 
 text closexml "</urlset>"
-text projpre "  <url><loc>https://interplane.io/drakestapleton/"
+text projpre "  <url><loc>https://forge.example/drakestapleton/"
 text projsuf "</loc></url>\n"
 text xmlend "</urlset>\n"
 text visible "public"

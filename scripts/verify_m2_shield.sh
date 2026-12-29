@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Loopback verification for M2 bot-farm <40-hex> shield + --local-interplane routing.
+# Loopback verification for M2 bot-farm <40-hex> shield + --local-forge routing.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -18,7 +18,7 @@ trap cleanup EXIT
 
 # Generate ephemeral self-signed ECDSA P-256 cert for loopback TLS 1.3
 openssl ecparam -name prime256v1 -genkey -noout -out "$TD/key.pem" 2>/dev/null
-openssl req -new -x509 -key "$TD/key.pem" -out "$TD/cert.pem" -days 1 -subj "/CN=interplane.io" 2>/dev/null
+openssl req -new -x509 -key "$TD/key.pem" -out "$TD/cert.pem" -days 1 -subj "/CN=forge.example" 2>/dev/null
 
 # Start mock forged backend on 127.0.0.1:28480 (logs every path hit)
 python3 - "$TD/hits.log" <<'PY' &
@@ -42,8 +42,8 @@ s.serve_forever()
 PY
 sleep 0.2
 
-# Start omega-edge-v3-opt interplane on 127.0.0.1:28448 proxying to mock forged :28480
-./bin/omega-edge-v3-opt interplane 28448 "$TD/cert.pem" "$TD/key.pem" --proxy --workers 2 --forge-port 28480 > "$TD/edge.log" 2>&1 &
+# Start omega-edge-v3-opt forge on 127.0.0.1:28448 proxying to mock forged :28480
+./bin/omega-edge-v3-opt forge 28448 "$TD/cert.pem" "$TD/key.pem" --proxy --workers 2 --forge-port 28480 > "$TD/edge.log" 2>&1 &
 sleep 0.3
 
 # Helper: real TLS 1.3 request with explicit PROXY TCP4 source IP
@@ -58,8 +58,8 @@ ctx.verify_mode = ssl.CERT_NONE
 ctx.minimum_version = ssl.TLSVersion.TLSv1_3
 raw = socket.create_connection(("127.0.0.1", 28448), timeout=5)
 raw.sendall(f"PROXY TCP4 {ip} 127.0.0.1 45000 443\r\n".encode())
-s = ctx.wrap_socket(raw, server_hostname="interplane.io")
-s.sendall(f"GET {path} HTTP/1.1\r\nHost: interplane.io\r\nConnection: close\r\n\r\n".encode())
+s = ctx.wrap_socket(raw, server_hostname="forge.example")
+s.sendall(f"GET {path} HTTP/1.1\r\nHost: forge.example\r\nConnection: close\r\n\r\n".encode())
 data = b""
 while True:
     c = s.recv(4096)
@@ -121,12 +121,12 @@ AFTER=$(req_with_ip "198.51.100.99" "/drakestapleton/omega-mv")
 echo "$AFTER" | grep -q "^200 " || { echo "FAIL: normal page blocked after 429 burst: $AFTER"; exit 1; }
 echo "PASS: cross-IP global <40-hex> bucket shed $N429/8 rotating proxy IPs with 429 while /omega-mv stayed 200"
 
-echo "=== 4. omega-sni --sandbox --local-interplane ROUTES TO :4448 (NOT :18448) ==="
-./bin/omega-sni 28445 16 --sandbox --local-interplane --workers 1 > "$TD/sni.log" 2>&1 &
+echo "=== 4. omega-sni --sandbox --local-forge ROUTES TO :4448 (NOT :18448) ==="
+./bin/omega-sni 28445 16 --sandbox --local-forge --workers 1 > "$TD/sni.log" 2>&1 &
 sleep 0.25
-SNI_CODE=$(curl -sS -m 4 -o /dev/null -w "%{http_code}" --resolve "interplane.io:28445:127.0.0.1" "https://interplane.io:28445/" 2>/dev/null || true)
-echo "  interplane.io via --sandbox --local-interplane -> HTTP $SNI_CODE"
-[ "$SNI_CODE" = "200" ] || { echo "FAIL: --local-interplane did not route to local :4448 ($SNI_CODE)"; exit 1; }
-echo "PASS: --local-interplane routed interplane.io straight to local :4448"
+SNI_CODE=$(curl -sS -m 4 -o /dev/null -w "%{http_code}" --resolve "forge.example:28445:127.0.0.1" "https://forge.example:28445/" 2>/dev/null || true)
+echo "  forge.example via --sandbox --local-forge -> HTTP $SNI_CODE"
+[ "$SNI_CODE" = "200" ] || { echo "FAIL: --local-forge did not route to local :4448 ($SNI_CODE)"; exit 1; }
+echo "PASS: --local-forge routed forge.example straight to local :4448"
 
 echo "ALL M2 BOT-FARM SHIELD CHECKS PASSED"

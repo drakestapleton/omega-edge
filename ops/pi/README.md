@@ -87,8 +87,8 @@ printf 'demo\tfixture\tmain\t%s\tpublic\nhidden\tfixture\tmain\t%s\tprivate\noth
 cat > expected.xml <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://interplane.io/</loc></url>
-  <url><loc>https://interplane.io/drakestapleton/demo</loc></url>
+  <url><loc>https://forge.example/</loc></url>
+  <url><loc>https://forge.example/drakestapleton/demo</loc></url>
 </urlset>
 XML
 printf 'demo\tabcde1234\n' > expected.tsv
@@ -102,8 +102,8 @@ test ! -s refused
 ```
 
 Run the sitemap program **inside a disposable root** containing copies of
-`var/www/interplane.io/sitemap.xml` and
-`var/lib/interplane-forge/store/catalog.tsv`. It writes two files beside the
+`var/www/forge.example/sitemap.xml` and
+`var/lib/omega-forge/store/catalog.tsv`. It writes two files beside the
 static sitemap. Compare the public rows against the input in order. Only
 an exact public flag qualifies. Each row in the browser index carries
 only a name and a nine-character commit prefix. The
@@ -130,15 +130,15 @@ invalid XML formatting, timer overlap and failure on the second rename.
 work=$(mktemp -d "$PWD/cases-XXXXXX")
 cp sitemap demo.tsv expected.* "$work/"
 cd "$work"
-web=var/www/interplane.io
-store=var/lib/interplane-forge/store
+web=var/www/forge.example
+store=var/lib/omega-forge/store
 mkdir -p "$web" "$store"
 catfile="$store/catalog.tsv"
 xml="$web/sitemap.xml"
 out="$web/sitemap-full.xml"
 tab="$web/projects.tsv"
 cp demo.tsv "$catfile"
-sed '/^<\/urlset>/i\  <url><loc>https://interplane.io/drakestapleton/hidden</loc></url>\n  <url><loc>https://interplane.io/drakestapleton/missing</loc></url>' expected.xml > canonical
+sed '/^<\/urlset>/i\  <url><loc>https://forge.example/drakestapleton/hidden</loc></url>\n  <url><loc>https://forge.example/drakestapleton/missing</loc></url>' expected.xml > canonical
 cp canonical "$xml"
 ./sitemap
 cmp "$out" expected.xml

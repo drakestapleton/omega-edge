@@ -7,7 +7,7 @@ PASS: OMTN01 mutual Ed25519+X25519 carrier UP
 === 4. END-TO-END REAL TLS 1.3 HTTPS ACROSS ALL 4 DOMAINS (5 VHOSTS) ===
   www.aienos.com -> HTTP 200 (111537 B)
   aienos.com -> HTTP 301 (12 B)
-  interplane.io -> HTTP 200 (17152 B)
+  the forge site -> HTTP 200 (17152 B)
   hopbot.org -> HTTP 200 (18557 B)
   drakestapleton.com -> HTTP 301 (12 B)
   www.drakestapleton.com -> HTTP 200 (80301 B)

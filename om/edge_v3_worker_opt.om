@@ -547,8 +547,8 @@ fn wk_dispatch_vhost_route to void
     if eq m MODE_APEX
       ev_route_apex
     else
-      if eq m MODE_INTERPLANE
-        ev_route_interplane
+      if eq m MODE_FORGE
+        ev_route_forge
       else
         if eq m MODE_HOPBOT
           ev_route_hopbot
@@ -1748,7 +1748,7 @@ fn ev_parse_mode_arg to ulong
     ret MODE_APEX
   end
   if ev_arg_eq am ulong nm ev_t_m_ip
-    ret MODE_INTERPLANE
+    ret MODE_FORGE
   end
   if ev_arg_eq am ulong nm ev_t_m_hopbot
     ret MODE_HOPBOT

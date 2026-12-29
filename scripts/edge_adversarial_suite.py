@@ -757,7 +757,7 @@ def run_grammar_suite(
         ("ooo_appdata_before_hs", b"\x17\x03\x03\x00\x20" + b"A" * 32, False, 2.5),
         ("ext_150_empty_trap4", build_client_hello(sni=sni_b, extra_exts=[ext_tlv(0x7F00 + i, b"") for i in range(150)]), False, 2.5),
         ("ext_20_sni_entries_trap4", build_client_hello(
-            raw_sni_body=struct.pack(">H", 20 * 16) + (struct.pack(">BH", 0, 13) + b"interplane.io") * 20
+            raw_sni_body=struct.pack(">H", 20 * 16) + (struct.pack(">BH", 0, 13) + b"forge.example") * 20
         ), False, 2.5),
         ("ext_20_alpn_entries_trap4", build_client_hello(sni=sni_b, alpn=[b"http/1.1"] * 20), False, 2.5),
         ("ext_40_key_shares_trap4", build_client_hello(sni=sni_b, key_shares=[(29, pk)] * 40), False, 2.5),
@@ -834,7 +834,7 @@ def run_grammar_suite(
         try:
             cli.complete_handshake()
             if attack == "bad_app_aead_tag":
-                cli.send_encrypted(23, b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\r\n\r\n", flip_tag=True)
+                cli.send_encrypted(23, b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\r\n\r\n", flip_tag=True)
             elif attack == "post_hs_ooo_handshake_ity22":
                 cli.send_encrypted(22, b"\x04\x00\x00\x04\x00\x00\x00\x00")
             else:
@@ -857,19 +857,19 @@ def run_grammar_suite(
         ("oversized_sni_254", build_client_hello(sni=b"a" * 246 + b".com")),
         ("oversized_sni_500", build_client_hello(sni=b"a" * 496 + b".com")),
         ("oversized_sni_2000", build_client_hello(sni=b"a" * 1996 + b".com")),
-        ("nul_byte_mid", build_client_hello(sni=b"interplane.io\x00evil.com")),
-        ("nul_byte_lead", build_client_hello(sni=b"\x00interplane.io")),
-        ("leading_dot", build_client_hello(sni=b".interplane.io")),
-        ("trailing_dot", build_client_hello(sni=b"interplane.io.")),
-        ("double_dot", build_client_hello(sni=b"interplane..io")),
+        ("nul_byte_mid", build_client_hello(sni=b"forge.example\x00evil.com")),
+        ("nul_byte_lead", build_client_hello(sni=b"\x00forge.example")),
+        ("leading_dot", build_client_hello(sni=b".forge.example")),
+        ("trailing_dot", build_client_hello(sni=b"forge.example.")),
+        ("double_dot", build_client_hello(sni=b"forge..example")),
         ("unknown_sni", build_client_hello(sni=b"evil.example.com")),
-        ("plaintext_http", b"GET / HTTP/1.1\r\nHost: interplane.io\r\n\r\n"),
+        ("plaintext_http", b"GET / HTTP/1.1\r\nHost: forge.example\r\n\r\n"),
         ("sni_300_exts_trap4", build_client_hello(
             sni=None,
             extra_exts=[ext_tlv(0x7F00 + i, b"") for i in range(300)] + [ext_sni([(0, sni_name.encode())])],
         )),
         ("sni_20_names_trap4", build_client_hello(
-            raw_sni_body=struct.pack(">H", 20 * 16) + (struct.pack(">BH", 0, 13) + b"interplane.io") * 20
+            raw_sni_body=struct.pack(">H", 20 * 16) + (struct.pack(">BH", 0, 13) + b"forge.example") * 20
         )),
     ]
     for name, payload in sni_cases:
@@ -909,22 +909,22 @@ def run_grammar_suite(
 
     # ---- 3. HTTP/1.1 Smuggling & Slowloris Partial Headers ----
     smug_cases = [
-        ("cl_te", b"POST / HTTP/1.1\r\nHost: interplane.io\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
-        ("te_cl", b"POST / HTTP/1.1\r\nHost: interplane.io\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
-        ("te_te", b"POST / HTTP/1.1\r\nHost: interplane.io\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
-        ("get_te", b"GET / HTTP/1.1\r\nHost: interplane.io\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
-        ("te_space_colon", b"POST / HTTP/1.1\r\nHost: interplane.io\r\nTransfer-Encoding : chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
-        ("dup_cl", b"POST / HTTP/1.1\r\nHost: interplane.io\r\nContent-Length: 5\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello", {400}),
-        ("signed_cl", b"POST / HTTP/1.1\r\nHost: interplane.io\r\nContent-Length: +5\r\nConnection: close\r\n\r\nhello", {400}),
-        ("nul_in_hdr", b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\r\nX-Evil: a\x00b\r\nConnection: close\r\n\r\n", {400}),
-        ("ctl_in_hdr_val", b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\r\nX-Evil: a\x0bb\r\nConnection: close\r\n\r\n", {400}),
-        ("bare_lf", b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\nConnection: close\r\n\r\n", {400}),
+        ("cl_te", b"POST / HTTP/1.1\r\nHost: forge.example\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
+        ("te_cl", b"POST / HTTP/1.1\r\nHost: forge.example\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
+        ("te_te", b"POST / HTTP/1.1\r\nHost: forge.example\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
+        ("get_te", b"GET / HTTP/1.1\r\nHost: forge.example\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
+        ("te_space_colon", b"POST / HTTP/1.1\r\nHost: forge.example\r\nTransfer-Encoding : chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", {400}),
+        ("dup_cl", b"POST / HTTP/1.1\r\nHost: forge.example\r\nContent-Length: 5\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello", {400}),
+        ("signed_cl", b"POST / HTTP/1.1\r\nHost: forge.example\r\nContent-Length: +5\r\nConnection: close\r\n\r\nhello", {400}),
+        ("nul_in_hdr", b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\r\nX-Evil: a\x00b\r\nConnection: close\r\n\r\n", {400}),
+        ("ctl_in_hdr_val", b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\r\nX-Evil: a\x0bb\r\nConnection: close\r\n\r\n", {400}),
+        ("bare_lf", b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\nConnection: close\r\n\r\n", {400}),
         ("missing_host", b"GET /ok.txt HTTP/1.1\r\nConnection: close\r\n\r\n", {400}),
-        ("dup_host", b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\r\nHost: evil.example\r\nConnection: close\r\n\r\n", {400}),
-        ("hdr_count_260", b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\r\n" + b"".join(f"X-H{i}: v\r\n".encode() for i in range(258)) + b"\r\n", {400}),
-        ("hdr_line_4200", b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\r\nX-Big: " + b"A" * 4150 + b"\r\n\r\n", {400}),
-        ("hdr_total_16500", b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\r\n" + b"".join(f"X-Pad-{i:03d}: {'B' * 200}\r\n".encode() for i in range(80)) + b"\r\n", {400}),
-        ("dotdot_traversal", b"GET /../etc/passwd HTTP/1.1\r\nHost: interplane.io\r\nConnection: close\r\n\r\n", {400, 403}),
+        ("dup_host", b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\r\nHost: evil.example\r\nConnection: close\r\n\r\n", {400}),
+        ("hdr_count_260", b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\r\n" + b"".join(f"X-H{i}: v\r\n".encode() for i in range(258)) + b"\r\n", {400}),
+        ("hdr_line_4200", b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\r\nX-Big: " + b"A" * 4150 + b"\r\n\r\n", {400}),
+        ("hdr_total_16500", b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\r\n" + b"".join(f"X-Pad-{i:03d}: {'B' * 200}\r\n".encode() for i in range(80)) + b"\r\n", {400}),
+        ("dotdot_traversal", b"GET /../etc/passwd HTTP/1.1\r\nHost: forge.example\r\nConnection: close\r\n\r\n", {400, 403}),
     ]
     for name, raw, allowed in smug_cases:
         code, _, _ = https_request(host, direct_port, sni_name, raw)
@@ -1215,12 +1215,12 @@ def run_lane2_resilience(
     big_ua = b"A" * 3000
     c_big1, _, _ = https_request(
         host, sni_port, sni_name,
-        b"GET /drakestapleton/big1 HTTP/1.1\r\nHost: interplane.io\r\nUser-Agent: " + big_ua + b"\r\nConnection: close\r\n\r\n",
+        b"GET /drakestapleton/big1 HTTP/1.1\r\nHost: forge.example\r\nUser-Agent: " + big_ua + b"\r\nConnection: close\r\n\r\n",
     )
     pad18 = b"B" * 1800
     c_big2, _, _ = https_request(
         host, sni_port, sni_name,
-        b"GET /drakestapleton/big2 HTTP/1.1\r\nHost: interplane.io\r\n"
+        b"GET /drakestapleton/big2 HTTP/1.1\r\nHost: forge.example\r\n"
         + b"Accept: " + pad18 + b"\r\n"
         + b"Cookie: " + pad18 + b"\r\n"
         + b"Origin: " + pad18 + b"\r\n"
@@ -1348,15 +1348,15 @@ def run_soak_arm(
     ]
     sni_payloads = [
         build_client_hello(sni=b"x" * 300 + b".com"),
-        build_client_hello(sni=b"interplane.io\x00evil"),
+        build_client_hello(sni=b"forge.example\x00evil"),
         build_client_hello(sni=b"evil.example.org"),
-        b"GET / HTTP/1.1\r\nHost: interplane.io\r\n\r\n",
+        b"GET / HTTP/1.1\r\nHost: forge.example\r\n\r\n",
     ]
     smug_payloads = [
-        b"POST / HTTP/1.1\r\nHost: interplane.io\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
-        b"GET / HTTP/1.1\r\nHost: interplane.io\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
-        b"GET /ok.txt HTTP/1.1\r\nHost: interplane.io\r\nX-Ctl: a\x0bb\r\nConnection: close\r\n\r\n",
-        b"GET /../etc/passwd HTTP/1.1\r\nHost: interplane.io\r\nConnection: close\r\n\r\n",
+        b"POST / HTTP/1.1\r\nHost: forge.example\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
+        b"GET / HTTP/1.1\r\nHost: forge.example\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
+        b"GET /ok.txt HTTP/1.1\r\nHost: forge.example\r\nX-Ctl: a\x0bb\r\nConnection: close\r\n\r\n",
+        b"GET /../etc/passwd HTTP/1.1\r\nHost: forge.example\r\nConnection: close\r\n\r\n",
     ]
 
     chaos_times = [60, 150, 240] if enable_chaos else []
@@ -1524,14 +1524,14 @@ def main() -> int:
     p_g.add_argument("--host", required=True)
     p_g.add_argument("--sni-port", type=int, default=18643)
     p_g.add_argument("--direct-port", type=int, default=18648)
-    p_g.add_argument("--sni", default="interplane.io")
+    p_g.add_argument("--sni", default="forge.example")
     p_g.add_argument("--ok-sha", required=True)
     p_g.add_argument("--out", required=True)
 
     p_l2 = sub.add_parser("lane2-resilience")
     p_l2.add_argument("--host", required=True)
     p_l2.add_argument("--sni-port", type=int, default=18643)
-    p_l2.add_argument("--sni", default="interplane.io")
+    p_l2.add_argument("--sni", default="forge.example")
     p_l2.add_argument("--hub-ssh", default="hub")
     p_l2.add_argument("--mock-port", type=int, default=18680)
     p_l2.add_argument("--ctrl-port", type=int, default=18681)
@@ -1544,7 +1544,7 @@ def main() -> int:
     p_s.add_argument("--host", required=True)
     p_s.add_argument("--sni-port", type=int, default=18643)
     p_s.add_argument("--direct-port", type=int, default=18648)
-    p_s.add_argument("--sni", default="interplane.io")
+    p_s.add_argument("--sni", default="forge.example")
     p_s.add_argument("--ok-sha", required=True)
     p_s.add_argument("--duration", type=int, default=300)
     p_s.add_argument("--out", required=True)

@@ -12,15 +12,15 @@ cp "$1" "$qa/hook"
 cp "$2" "$qa/sitemap"
 cd "$qa"
 export PATH="$qa/bin:/usr/bin:/bin"
-a="$qa/var/lib/interplane-forge/store"
-f="$HOME/interplane-store-owner"
-m="$qa/var/www/interplane.io"
+a="$qa/var/lib/omega-forge/store"
+f="$HOME/omega-store-owner"
+m="$qa/var/www/forge.example"
 g="$HOME/git/demo.git"
 mkdir -p bin "$m" "$a/projects/demo" "$f/projects/demo" "$HOME/git"
 cat >"$m/sitemap.xml" <<'ENDXML'
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://interplane.io/</loc></url>
+  <url><loc>https://forge.example/</loc></url>
 </urlset>
 ENDXML
 git init -q --bare -b main "$g"
@@ -44,7 +44,7 @@ while [ "$#" -gt 0 ] && [ "$1" != fixture.invalid ];do shift;done
 test "$#" -ge 2
 shift
 cmd="$*"
-a="$qa/var/lib/interplane-forge/store"
+a="$qa/var/lib/omega-forge/store"
 project="$a/projects/demo"
 case "$cmd" in
   "cd / && /usr/local/bin/omega-sitemap-gen --before")
@@ -63,7 +63,7 @@ case "$cmd" in
     phase=$(grep -c '^copy' calls)
     if [ "$fixture:$phase" = success:2 ];then
       # Equal seconds and sizes must not mask a different 40-character tip.
-      touch -r "$HOME/interplane-store-owner/projects/demo/repo.git/refs/heads/main" "$project/repo.git/refs/heads/main"
+      touch -r "$HOME/omega-store-owner/projects/demo/repo.git/refs/heads/main" "$project/repo.git/refs/heads/main"
     fi
     case "$phase:$fixture" in
       1:early-*|2:late-*)
@@ -93,7 +93,7 @@ case "$cmd" in
     fi;;
   *) exit 92;;
 esac
-cmd=${cmd//\/var\/lib\/interplane-forge\/store/$a}
+cmd=${cmd//\/var\/lib\/omega-forge\/store/$a}
 cmd=${cmd//\/usr\/local\/bin\/omega-sitemap-gen/$qa\/sitemap}
 cmd=${cmd//$'cd /\n'/$'cd "$qa"\n'}
 [[ "$cmd" != *'sudo '* && "$cmd" != *"'/var/lib/"* && "$cmd" != *' /var/lib/'* ]]
@@ -104,7 +104,7 @@ cat >bin/rsync <<'TRANSFER'
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "$1" = --server ];then
-  a="$qa/var/lib/interplane-forge/store"
+  a="$qa/var/lib/omega-forge/store"
   for lock in "$a/projects/demo/lock" "$a/catalog.lock";do
     r=0
     flock -n "$lock" true || r=$?

@@ -22,7 +22,7 @@ PASS: mirror landing/main & first-party main all returned 200
   198.51.100.8 -> 429 close=True
   summary: 200=3 429=5
 PASS: cross-IP global <40-hex> bucket shed 5/8 rotating proxy IPs with 429 while /omega-mv stayed 200
-=== 4. omega-sni --sandbox --local-interplane ROUTES TO :4448 (NOT :18448) ===
-  interplane.io via --sandbox --local-interplane -> HTTP 200
-PASS: --local-interplane routed interplane.io straight to local :4448
+=== 4. omega-sni --sandbox --local-forge ROUTES TO :4448 (NOT :18448) ===
+  the forge site via --sandbox --local-forge -> HTTP 200
+PASS: --local-forge routed the forge site straight to local :4448
 ALL M2 BOT-FARM SHIELD CHECKS PASSED

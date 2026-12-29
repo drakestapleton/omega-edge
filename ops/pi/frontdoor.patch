@@ -118,7 +118,7 @@
  text ev_t_p_sitemap "/sitemap.xml"
 +text ev_t_p_soak "/live-soak.json"
 +text ev_t_p_ptsv "/projects.tsv"
-+text ev_t_f_ptsv "/var/www/interplane.io/projects.tsv"
++text ev_t_f_ptsv "/var/www/forge.example/projects.tsv"
 +text ev_t_feed "/var/www/drakestapleton.com/live-soak.json"
 +text ev_t_p_playrun "/omega/compile/api"
  text ev_t_p_search "/search"
@@ -132,7 +132,7 @@
 +  if eq get g_ev_pi_sb 0 1
 +    p_oc = 19890
 +  end
-+  ev_route_interplane_proxy p_oc HP_PLAYGROUND 65536 10 0
++  ev_route_forge_proxy p_oc HP_PLAYGROUND 65536 10 0
 +end
 +
  fn ev_route_aienos to void
@@ -164,7 +164,7 @@
 -    if eq get g_ev_pi_sb 0 1
 -      p_oc = 19890
 -    end
--    ev_route_interplane_proxy p_oc HP_PLAYGROUND 65536 10 0
+-    ev_route_forge_proxy p_oc HP_PLAYGROUND 65536 10 0
 +    ev_playground
      ret
    end

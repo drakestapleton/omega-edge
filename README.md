@@ -5,8 +5,8 @@ A pure seeded-OM-2 (`om2`) RFC 8446 TLS 1.3 edge server, Layer-4 SNI passthrough
 Nothing here is for sale. There is no login, no email wall, no waitlist, no telemetry, and no cookies. Every `.om` source file, build script, security gate, and raw Raspberry Pi 5 benchmark receipt is in this repository so you can verify every number offline on your own hardware.
 
 - **Full Engineering & Security Report:** [`docs/reports/pi5-soak-20261127.md`](docs/reports/pi5-soak-20261127.md) (complete Pi 5 TLS 1.3 saturation ladder, 120s stepped soak, `omega-tunnel` LAN benchmarks, `33/33` security gate, honest boundaries, and SHA-256 provenance)
-- **Live Web Report (Vector Charts):** [https://interplane.io/omega/edge/](https://interplane.io/omega/edge/)
-- **Primary Mirror (Interplane):** `https://interplane.io/drakestapleton/omega-edge.git`
+- **Live Web Report (Vector Charts):** [https://omegese.com/](https://omegese.com/)
+- **Primary Mirror (Forge):** `https://github.com/drakestapleton/omega-edge.git`
 - **Public Mirror (GitHub):** `https://github.com/drakestapleton/omega-edge`
 - **Immutable Pi 5 Evidence Bundle (`2026-11-27`):** [`docs/evidence/pi5-soak-20261127/`](docs/evidence/pi5-soak-20261127/)
   - Raw machine-readable ladder + soak summary: [`bench_pi5_results.json`](docs/evidence/pi5-soak-20261127/bench_pi5_results.json)
@@ -24,7 +24,7 @@ All head-to-head measurements ran on the exact same physical **Raspberry Pi 5 Mo
 
 ### Where Pure-OM-2 `omega-edge-v3-opt` Wins
 
-1. **Sustained 2-minute stepped high-concurrency TLS 1.3 soak (`C=64 -> 128 -> 256 -> 512`, `interplane.io` `57,703 B`):**
+1. **Sustained 2-minute stepped high-concurrency TLS 1.3 soak (`C=64 -> 128 -> 256 -> 512`, `the forge site` `57,703 B`):**
    - `omega-edge-v3-opt`: **`3,312.61 RPS` avg (`182.29 MB/s`)**, **`397,513` requests (`21.37 GiB`)**, `p50 = 48.25 ms`, **`p99 = 290.5 ms`**, **`0` errors**, peak `VmHWM` **`13,276 KiB` (`12.96 MiB`)**, `0` FD leaks (`19 -> 19`), `0` crashes, `2,400.0 MHz` locked (`56.2°C -> 78.2°C`, `throttled=0x0`).
    - `nginx/1.28.3` (60s matched 4-step soak): `2,441.97 RPS` avg (`134.38 MB/s`), `146,518` requests, `p50 = 65.45 ms`, `p99 = 665.5 ms`, `0` errors, peak `VmHWM` `60,184 KiB` (`58.77 MiB`).
    - Delta: **`+35.7%` higher sustained RPS**, **`2.29×` lower p99 latency**, and **`4.53×` less peak RAM**.
@@ -67,7 +67,7 @@ Every rung from the initial Spark Stage 3 baseline through the final Pi 5 optimi
 
 ## Full Raspberry Pi 5 Head-to-Head Saturation Tables
 
-### 1. Keep-Alive TLS 1.3 — `interplane.io` (`57,703 B`, `0` Errors Across Every Point)
+### 1. Keep-Alive TLS 1.3 — `the forge site` (`57,703 B`, `0` Errors Across Every Point)
 
 Values are `RPS` (and `p50 / p99 ms` at key tiers). `Peak VmHWM` is the sum across all server processes (master + workers). Source: [`bench_pi5_results.json`](docs/evidence/pi5-soak-20261127/bench_pi5_results.json).
 
@@ -79,7 +79,7 @@ Values are `RPS` (and `p50 / p99 ms` at key tiers). `Peak VmHWM` is the sum acro
 | **Rung 2 Chained** `omega-sni` -> `omega-edge-v3-opt` | `499.3` / `1.97ms` | `871.8` | `2,666.5` | `2,574.5` / `22.85ms` / `66.65ms` | `2,459.2` | `2,315.6` | `1,749.4` / `1,255ms` | `1,547.2` / `3,695ms` | `58,068 KiB` (`56.7 MiB`) |
 | **Pi 5 `nginx/1.28.3`** (OpenSSL 3.5.5 HW AES-256-GCM) | **`1,734.6`** / `0.64ms` | **`4,250.5`** | **`4,008.8`** | **`4,327.8`** / `14.45ms` / `22.25ms` | **`4,198.2`** | `1,891.4` | **`3,175.2`** / `873.5ms` | `2,356.3` / `2,725ms` | `93,776 KiB` (`91.6 MiB`) |
 
-### 2. Cold TLS 1.3 Fresh Handshakes (`reused=0`, `interplane.io` `57,703 B`, `0` Errors)
+### 2. Cold TLS 1.3 Fresh Handshakes (`reused=0`, `the forge site` `57,703 B`, `0` Errors)
 
 | Server Arm | `C=1` RPS | `C=1` Total p50 | `C=1` Handshake p50 | `C=16` RPS | `C=64` RPS | `C=64` p99 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -104,7 +104,7 @@ Values are `RPS` (and `p50 / p99 ms` at key tiers). `Peak VmHWM` is the sum acro
 |---|---|---:|---:|---:|---:|---:|---:|
 | **Pure-OM-2 `omega-httpd`** (`32.6 KiB`, `4× SO_REUSEPORT`) | `13 B` (`/plaintext`) | **`20,533.7`** | **`61,886.3`** (`660 KiB`) | `51,530.6` | `48,090.2` | `45,272.6` | **`4,500 KiB` (`4.4 MiB`)** |
 | **Pi 5 `nginx/1.28.3`** (`epoll`, 4 workers) | `13 B` (`/plaintext`) | `19,184.1` | `57,881.2` (`93.6 MiB`) | **`57,695.9`** | **`54,203.4`** | **`54,005.1`** | `93,624 KiB` (`91.4 MiB`) |
-| **Pi 5 `nginx/1.28.3`** (`sendfile`, 4 workers) | `57,703 B` (`interplane.io`) | `8,438.4` | `13,083.6` | `15,776.4` | `20,157.9` (`1,109.3 MB/s`) | `16,116.4` | `93,624 KiB` (`91.4 MiB`) |
+| **Pi 5 `nginx/1.28.3`** (`sendfile`, 4 workers) | `57,703 B` (`the forge site`) | `8,438.4` | `13,083.6` | `15,776.4` | `20,157.9` (`1,109.3 MB/s`) | `16,116.4` | `93,624 KiB` (`91.4 MiB`) |
 
 ---
 
@@ -130,7 +130,7 @@ Full 1-second time-series logs are committed in [`soak_omega_pi5.csv`](docs/evid
 *\*`vcgencmd get_throttled` returned `0x0` on `119/120` 1-second ticks plus post-soak (`1` subprocess `0.8 s` timeout at `t=5s` recorded honestly as `n/a` in CSV); CPU clock stayed `2,400.0 MHz` on all `120/120` ticks.*
 
 ```text
-Stepped TLS 1.3 Soak Throughput on Raspberry Pi 5 (interplane.io 57.7 KB, 0 errors)
+Stepped TLS 1.3 Soak Throughput on Raspberry Pi 5 (the forge site 57.7 KB, 0 errors)
 Concurrency   omega-edge-v3-opt (120s, 13.0 MiB)              nginx/1.28.3 (60s, 58.8 MiB)
 -----------   ---------------------------------------------   ---------------------------------------------
 C =  64       ##################################  3,355.8 RPS #############                      1,344.3 RPS

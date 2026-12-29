@@ -1,15 +1,15 @@
 # omega-edge M1/M2 Hardening, Bot-Farm Shield, and Reboot-Safety Evidence (2026-12-21)
 
 ## What This Unlocks
-Your home network is back to normal speed with zero external `:443` exposure, all four public domains (`aienos.com`, `interplane.io`, `hopbot.org`, `drakestapleton.com`) serve real TLS 1.3 over the `us-c` (`34.136.220.187`) edge into Spark's 20-core Grace CPU, mirror `<40-hex>` bot traffic is dropped at `410 Gone` before reaching `forged`, and both hosts are configured to survive reboots cleanly without dropping services.
+Your home network is back to normal speed with zero external `:443` exposure, all four public domains (`aienos.com`, `the forge site`, `hopbot.org`, `drakestapleton.com`) serve real TLS 1.3 over the `us-c` (`34.136.220.187`) edge into Spark's 20-core Grace CPU, mirror `<40-hex>` bot traffic is dropped at `410 Gone` before reaching `forged`, and both hosts are configured to survive reboots cleanly without dropping services.
 
 ## Build Provenance and License Pin
 - Repository: `omega-edge` (`~/workspace/omega-edge`, branch `codex/submit-revtun-m1-20261221`)
 - Enrolled base: `e2c27bb64de79cf86675fe83d3bba559961cedc0` (`main`)
-- Prior commits on branch: `d0db2ba` (M1 hardening), `febfeaf` (M2 shield and `--local-interplane`), `9e2022d` (initial inspector cleanup)
+- Prior commits on branch: `d0db2ba` (M1 hardening), `febfeaf` (M2 shield and `--local-forge`), `9e2022d` (initial inspector cleanup)
 - Pinned compiler `omc` (`~/canon/omega-mv/seed/out/omc`): SHA-256 `28fca13d44054e26f78c33d1753fd5c005d08e9144d95985c90bd75b60885072`
 - Root `LICENSE` SHA-256: `c4cdd93ac70fe25b664c71dff5380032ad3d6b0b4474c43ad4d0edf7c7881fb2` (`Apache-2.0 WITH LLVM-exception`)
-- Interplane signed project check (`~/.local/bin/ipl-v2 verify ~/interplane-store-owner omega-edge`):
+- Forge signed project check (`~/.local/bin/ipl-v2 verify ~/omega-store-owner omega-edge`):
   `OK omega-edge 776b7bee25f8a2be3651a8747f05ed351628083822c1da6e5c47eb485e8cbbe3 main e2c27bb64de79cf86675fe83d3bba559961cedc0 public`
 
 ## Built Pure Seeded OM-2 Static ELF Hashes (`bash scripts/build_revtun.sh`)
@@ -44,7 +44,7 @@ Cleanup applied across `9e2022d` and this commit:
 - SHA-512 refactor mutant (this commit): `for i ulong 64` -> `63` in `s512exp` -> KILLED by SHA-512(`"abc"`) KAT (`4b0046cf...` != `ddaf35a1...`). Note: `rt_self_ed25519` is a sign/verify roundtrip, not a KAT.
 
 ## Live Deployment Verification (2026-12-21T18:59Z)
-- Public URLs from MacBook (no `--resolve`): `www.aienos.com` `200`, `aienos.com` `301`, `interplane.io` `200`, `/drakestapleton/omega-mv` `200`, `/drakestapleton/git` `200`, mirror `<40-hex>` URLs `410`, `hopbot.org` `200`, `drakestapleton.com` `301`, `www.drakestapleton.com` `200`.
+- Public URLs from MacBook (no `--resolve`): `www.aienos.com` `200`, `aienos.com` `301`, `the forge site` `200`, `/drakestapleton/omega-mv` `200`, `/drakestapleton/git` `200`, mirror `<40-hex>` URLs `410`, `hopbot.org` `200`, `drakestapleton.com` `301`, `www.drakestapleton.com` `200`.
 - Home WAN: `1.1.1.1` ping `0.0%` loss (`19.879/19.983/20.142 ms`), `google.com` HTTP `200` (`0.18s`).
 - `us-c` (`34.136.220.187`, `e2-micro`): load average `0.65, 1.10, 3.57` (down from `20.76`), CPU `81%` idle (`17%` user, `2%` sys, `0` runnable procs).
 - `us-c` reboot safety: `/etc/systemd/system/omega-edge.target` backed up (`.bak-20261221`) and narrowed to active edge units; unused Dec 14 local fallback units stopped and kept on disk for rollback.
@@ -55,5 +55,5 @@ Cleanup applied across `9e2022d` and this commit:
 - Pinned baselines verified with `sha256sum --strict --status -c` on `docs/evidence/pi5-soak-20261127/SHA256SUMS.txt` and `evidence/EDGE-HOSTILE-SOAK-20261128/SHA256SUMS.txt`.
 
 ## Caveats and Scope Notes
-- `omega-edge-v3-interplane` runs `--workers 4` forked processes, so the global `<40-hex>` rate bucket applies per worker process rather than shared mmap memory.
+- `omega-edge-v3-forge` runs `--workers 4` forked processes, so the global `<40-hex>` rate bucket applies per worker process rather than shared mmap memory.
 - `NOT_RUN`: Long-duration soak monitoring under peak bot waves.

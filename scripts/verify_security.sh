@@ -42,7 +42,7 @@ openssl ecparam -name prime256v1 -genkey -noout -out "$KEY" 2>/dev/null
 chmod 600 "$KEY"
 openssl req -new -x509 -key "$KEY" -out "$CERT" -days 1 \
   -subj "/CN=omega-edge-ephemeral-test" \
-  -addext "subjectAltName=DNS:hopbot.org,DNS:www.hopbot.org,DNS:interplane.io,DNS:www.interplane.io,DNS:www.aienos.com,DNS:aienos.com,DNS:localhost,IP:127.0.0.1" \
+  -addext "subjectAltName=DNS:hopbot.org,DNS:www.hopbot.org,DNS:forge.example,DNS:www.forge.example,DNS:www.aienos.com,DNS:aienos.com,DNS:localhost,IP:127.0.0.1" \
   2>/dev/null
 
 # 2. Optional RFC 6979 ECDSA KAT check

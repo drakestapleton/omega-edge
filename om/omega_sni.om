@@ -26,7 +26,7 @@ const IDLE_TMO_NS long 3600000000000
 const SWEEP_NS long 250000000
 
 const RT_NONE ulong 0
-const RT_INTERPLANE ulong 1
+const RT_FORGE ulong 1
 const RT_AIENOS_WWW ulong 2
 const RT_AIENOS_APEX ulong 3
 const RT_HOPBOT ulong 4
@@ -86,8 +86,8 @@ global g_t0 long 256
 global g_c2b uchar 4259840
 global g_b2c uchar 4259840
 
-text t_sni_interplane "interplane.io"
-text t_sni_www_interplane "www.interplane.io"
+text t_sni_forge "forge.example"
+text t_sni_www_forge "www.forge.example"
 text t_sni_www_aienos "www.aienos.com"
 text t_sni_aienos "aienos.com"
 text t_sni_hopbot "hopbot.org"
@@ -185,11 +185,11 @@ fn match_sni off ulong n ulong to ulong
   if not valid_sni_chars off n
     ret SNI_REJECT
   end
-  if c2b_ieq off n t_sni_interplane
-    ret RT_INTERPLANE
+  if c2b_ieq off n t_sni_forge
+    ret RT_FORGE
   end
-  if c2b_ieq off n t_sni_www_interplane
-    ret RT_INTERPLANE
+  if c2b_ieq off n t_sni_www_forge
+    ret RT_FORGE
   end
   if c2b_ieq off n t_sni_www_aienos
     ret RT_AIENOS_WWW
@@ -545,7 +545,7 @@ fn fill_backend_sa rt ulong to bool
   put g_sa 0 2
   put g_sa 1 0
   sb = get g_cfg G_SANDBOX
-  if eq rt RT_INTERPLANE
+  if eq rt RT_FORGE
     if eq sb 1
       put g_sa 2 uchar 72
       put g_sa 3 uchar 16

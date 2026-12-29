@@ -1,9 +1,9 @@
 note SPDX-License-Identifier: MIT
-note om/edge_v3_vhosts.om: Full vhost routing (aienos, apex, interplane, hopbot) + CLI & parent loop.
+note om/edge_v3_vhosts.om: Full vhost routing (aienos, apex, forge, hopbot) + CLI & parent loop.
 
 const MODE_AIENOS ulong 1
 const MODE_APEX ulong 2
-const MODE_INTERPLANE ulong 3
+const MODE_FORGE ulong 3
 const MODE_HOPBOT ulong 4
 
 global g_ev_croot uchar 256
@@ -11,7 +11,7 @@ global g_ev_croot_len ulong 2
 
 text ev_t_m_aienos "aienos"
 text ev_t_m_apex "apex"
-text ev_t_m_ip "interplane"
+text ev_t_m_ip "forge"
 text ev_t_m_hopbot "hopbot"
 text ev_t_arg_proxy "--proxy"
 text ev_t_arg_noproxy "--no-proxy"
@@ -27,8 +27,8 @@ text ev_t_file_aprompt "/var/www/replicate/AGENT-PROMPT.md"
 text ev_t_root_code "/var/www/aienos-code"
 text ev_t_root_stats "/var/www/aienos-stats"
 
-text ev_t_root_ip "/var/www/interplane.io"
-text ev_t_root_git "/var/www/interplane-git"
+text ev_t_root_ip "/var/www/forge.example"
+text ev_t_root_git "/var/www/omega-git"
 text ev_t_file_signin "/var/www/bazinga/signin.sh"
 text ev_t_root_hopbot "/var/www/hopbot.org"
 
@@ -88,10 +88,10 @@ text ev_t_ag_agent_s "agent/"
 
 text ev_t_r_www_aienos "https://www.aienos.com"
 text ev_t_r_aienos_si "https://www.aienos.com/si"
-text ev_t_r_ip_exp "https://interplane.io/explore"
-text ev_t_r_ip_pre "https://interplane.io/"
+text ev_t_r_ip_exp "https://forge.example/explore"
+text ev_t_r_ip_pre "https://forge.example/"
 text ev_t_r_hop_pre "https://hopbot.org"
-text ev_t_r_hop_ip "https://interplane.io/drakestapleton/hop"
+text ev_t_r_hop_ip "https://forge.example/drakestapleton/hop"
 text ev_t_h_whop "www.hopbot.org"
 
 text ev_t_p_oc "/omega/compile"
@@ -117,7 +117,7 @@ text ev_t_p_patches_s "/patches/"
 text ev_t_p_issues_s "/issues/"
 text ev_t_p_patches_new "/patches/new"
 
-text ev_t_usage "usage: omega-edge-v3 <aienos|apex|interplane|hopbot> <port> <cert.pem> <key.pem> [--proxy|--no-proxy]\n"
+text ev_t_usage "usage: omega-edge-v3 <aienos|apex|forge|hopbot> <port> <cert.pem> <key.pem> [--proxy|--no-proxy]\n"
 text ev_t_err_cert "omega-edge-v3: failed to load cert/key PEM\n"
 text ev_t_err_bind "omega-edge-v3: bind/listen failed\n"
 text ev_t_listen "omega-edge-v3: listening TLS 1.3 mode="
@@ -647,7 +647,7 @@ fn ev_route_apex to void
   x = ev_send_redir_prefix 301 ev_t_r_www_aienos u0 u1 SP_APEX
 end
 
-note ---- Route: interplane.io (MODE_INTERPLANE) ----
+note ---- Route: forge.example (MODE_FORGE) ----
 
 fn ev_is_alnum c uchar to bool
   if and ge c 65 le c 90
@@ -829,7 +829,7 @@ fn ev_ip_l1057_long_seg u0 ulong q1 ulong to bool
   ret false
 end
 
-fn ev_route_interplane_proxy port ulong hpol ulong maxb ulong rtmo ulong buf_mode ulong to void
+fn ev_route_forge_proxy port ulong hpol ulong maxb ulong rtmo ulong buf_mode ulong to void
   mc = get g_ev_rmeta RM_METHOD
   if and ne mc 1 and ne mc 2 ne mc 3
     x = ev_send_small ev_t_405 ev_t_b405 2
@@ -867,7 +867,7 @@ fn ev_route_interplane_proxy port ulong hpol ulong maxb ulong rtmo ulong buf_mod
   end
 end
 
-fn ev_route_interplane to void
+fn ev_route_forge to void
   u0 = get g_ev_rmeta RM_U0
   q1 = get g_ev_rmeta RM_Q1
   u1 = get g_ev_rmeta RM_U1
@@ -896,11 +896,11 @@ fn ev_route_interplane to void
     ret
   end
   if ev_req_starts u0 plen ev_t_p_oc_s
-    ev_route_interplane_proxy 18490 HP_PLAYGROUND 65536 10 0
+    ev_route_forge_proxy 18490 HP_PLAYGROUND 65536 10 0
     ret
   end
   if ev_req_starts u0 plen ev_t_p_st_s
-    ev_route_interplane_proxy 18491 HP_STRANDS 135266304 60 0
+    ev_route_forge_proxy 18491 HP_STRANDS 135266304 60 0
     ret
   end
   if ev_try_bazinga_git u0 q1 u1
@@ -923,7 +923,7 @@ fn ev_route_interplane to void
       maxb = 3145728
     end
   end
-  ev_route_interplane_proxy 18480 HP_FORGED maxb 60 1
+  ev_route_forge_proxy 18480 HP_FORGED maxb 60 1
 end
 
 note ---- Route: hopbot.org (MODE_HOPBOT) ----
@@ -975,8 +975,8 @@ fn ev_handle_conn cfd int to void
       if eq m MODE_APEX
         ev_route_apex
       else
-        if eq m MODE_INTERPLANE
-          ev_route_interplane
+        if eq m MODE_FORGE
+          ev_route_forge
         else
           ev_route_hopbot
         end
@@ -1137,7 +1137,7 @@ fn ev_parse_mode_arg to ulong
     ret MODE_APEX
   end
   if ev_arg_eq am ulong nm ev_t_m_ip
-    ret MODE_INTERPLANE
+    ret MODE_FORGE
   end
   if ev_arg_eq am ulong nm ev_t_m_hopbot
     ret MODE_HOPBOT

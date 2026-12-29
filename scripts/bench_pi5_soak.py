@@ -1306,7 +1306,7 @@ def main() -> None:
     ap.add_argument("--mode", choices=["verify", "keepalive", "cold_tls", "soak"], required=True)
     ap.add_argument("--host-ip", default="127.0.0.1")
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--sni", default="interplane.io")
+    ap.add_argument("--sni", default="forge.example")
     ap.add_argument("--path", default="/")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--cafile", default=None)

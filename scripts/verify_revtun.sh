@@ -58,7 +58,7 @@ grep -q "VPS CARRIER UP" "$TD/vps.log" || { echo "FAIL: vps carrier did not come
 echo "PASS: OMTN01 mutual Ed25519+X25519 carrier UP"
 
 echo "=== 4. END-TO-END REAL TLS 1.3 HTTPS ACROSS ALL 4 DOMAINS (5 VHOSTS) ==="
-for DOM in www.aienos.com aienos.com interplane.io hopbot.org drakestapleton.com www.drakestapleton.com; do
+for DOM in www.aienos.com aienos.com forge.example hopbot.org drakestapleton.com www.drakestapleton.com; do
   CODE=$(curl -sS -m 5 -o "$TD/body_${DOM}" -w "%{http_code}" --resolve "${DOM}:28444:127.0.0.1" "https://${DOM}:28444/" 2>/dev/null || true)
   echo "  $DOM -> HTTP $CODE ($(wc -c < "$TD/body_${DOM}" 2>/dev/null || echo 0) B)"
   case "$CODE" in
@@ -208,7 +208,7 @@ echo "=== 10. CONCURRENCY / MULTI-STREAM CHECK (8 PARALLEL REQUESTS) ==="
 PIDS=""
 for k in $(seq 1 8); do
   (
-    c=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" --resolve "interplane.io:28444:127.0.0.1" "https://interplane.io:28444/" 2>/dev/null || true)
+    c=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" --resolve "forge.example:28444:127.0.0.1" "https://forge.example:28444/" 2>/dev/null || true)
     [ "$c" = "200" ] || { echo "FAIL parallel $k: $c"; exit 1; }
   ) &
   PIDS="$PIDS $!"
@@ -228,7 +228,7 @@ timeout 2 ./bin/omega-revtun-a64linux home 127.0.0.1:28443   --key "$TD/atk.key"
 # Hold a silent connection open WHILE curling through the live carrier!
 exec 9<>/dev/tcp/127.0.0.1/28443
 T0=$(date +%s)
-LIVE_CODE=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" --resolve "interplane.io:28444:127.0.0.1" "https://interplane.io:28444/" 2>/dev/null || true)
+LIVE_CODE=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" --resolve "forge.example:28444:127.0.0.1" "https://forge.example:28444/" 2>/dev/null || true)
 T1=$(date +%s)
 exec 9>&-
 [ "$LIVE_CODE" = "200" ] || { echo "FAIL: live carrier died under unauth/silent attacker! code=$LIVE_CODE"; cat "$TD/vps.log"; exit 1; }
@@ -321,9 +321,9 @@ echo "=== 15. omega-http80-a64linux LOOPBACK CHECK ==="
 mkdir -p "$TD/acme"
 ./bin/omega-http80-a64linux 28080 "$TD/acme" --bind-loopback > "$TD/h80.log" 2>&1 &
 sleep 0.2
-H80_IP=$(curl -sS -m 3 -D - -o /dev/null -H "Host: interplane.io" "http://127.0.0.1:28080/" 2>/dev/null || true)
-echo "$H80_IP" | grep -qi "^HTTP/.* 301" || { echo "FAIL h80 interplane.io: $H80_IP"; exit 1; }
-echo "$H80_IP" | grep -qi "^location: https://interplane.io/" || { echo "FAIL h80 interplane loc: $H80_IP"; exit 1; }
+H80_IP=$(curl -sS -m 3 -D - -o /dev/null -H "Host: forge.example" "http://127.0.0.1:28080/" 2>/dev/null || true)
+echo "$H80_IP" | grep -qi "^HTTP/.* 301" || { echo "FAIL h80 forge.example: $H80_IP"; exit 1; }
+echo "$H80_IP" | grep -qi "^location: https://forge.example/" || { echo "FAIL h80 forge loc: $H80_IP"; exit 1; }
 H80_DR=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" -H "Host: drakestapleton.com" "http://127.0.0.1:28080/" 2>/dev/null || true)
 [ "$H80_DR" = "301" ] || { echo "FAIL h80 drakestapleton.com: $H80_DR"; exit 1; }
 H80_HS=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" -H "Host: hs.aienos.com" "http://127.0.0.1:28080/" 2>/dev/null || true)
