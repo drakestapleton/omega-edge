@@ -8,7 +8,8 @@ set -euo pipefail
 HOST=www.drakestapleton.com
 NEW=https://www.aienos.com/engineer
 PORT="${2:-443}"
-OPT=(-sS -m 10 -o /dev/null)
+# The edge answers X25519 only. Some TLS libraries do not offer it by default.
+OPT=(-sS -m 10 -o /dev/null --curves X25519)
 if [ $# -ge 1 ]; then
   OPT+=(-k --resolve "$HOST:$PORT:$1")
 fi
