@@ -115,6 +115,27 @@ text ev_t_r_wdrake "https://www.drakestapleton.com"
 text ev_t_h_drake "drakestapleton.com"
 text ev_t_h_wdrake "www.drakestapleton.com"
 text ev_t_p_d404 "/404.html"
+note Pages that moved to www.aienos.com/engineer/ on 2026-10-26. Old paths carry no final slash; ev_drake_moved accepts both forms.
+text ev_t_dm_phil "/philosophy"
+text ev_t_dr_phil "https://www.aienos.com/engineer/philosophy/"
+text ev_t_dm_glos "/glossary"
+text ev_t_dr_glos "https://www.aienos.com/engineer/glossary/"
+text ev_t_dm_don "/donate"
+text ev_t_dr_don "https://www.aienos.com/engineer/donate/"
+text ev_t_dm_cuda "/cudaplusplus"
+text ev_t_dm_wcuda "/works/cudaplusplus"
+text ev_t_dr_cuda "https://www.aienos.com/engineer/works/cudaplusplus/"
+text ev_t_dm_cva "/chatgpt-vs-aien"
+text ev_t_dm_wcva "/works/chatgpt-vs-aien"
+text ev_t_dr_cva "https://www.aienos.com/engineer/works/chatgpt-vs-aien/"
+text ev_t_dm_info "/infographics/chatgpt-vs-aien"
+text ev_t_dr_info "https://www.aienos.com/engineer/works/chatgpt-vs-aien/infographic/"
+text ev_t_dm_sym "/endless-symphony"
+text ev_t_dm_wsym "/works/endless-symphony"
+text ev_t_dr_sym "https://www.aienos.com/engineer/works/endless-symphony/"
+text ev_t_dm_cont "/the-continuation-test"
+text ev_t_dm_wcont "/works/the-continuation-test"
+text ev_t_dr_cont "https://www.aienos.com/engineer/works/the-continuation-test/"
 text ev_t_421 "HTTP/1.1 421 Misdirected Request"
 text ev_t_b421 "421 Misdirected Request\n"
 
@@ -1350,6 +1371,50 @@ fn ev_send_drake_404 to void
   end
 end
 
+note A page that moved answers 301 to its new address. Returns true once the redirect is sent.
+fn ev_drake_moved u0 ulong plen ulong to bool
+  n = plen
+  if lt n 2
+    ret false
+  end
+  if eq get g_ev_req sub add u0 n 1 47
+    n = sub n 1
+  end
+  if ev_req_eq u0 n ev_t_dm_phil
+    x = ev_send_redir_txt ev_t_301 ev_t_dr_phil SP_DRAKE
+    ret true
+  end
+  if ev_req_eq u0 n ev_t_dm_glos
+    x = ev_send_redir_txt ev_t_301 ev_t_dr_glos SP_DRAKE
+    ret true
+  end
+  if ev_req_eq u0 n ev_t_dm_don
+    x = ev_send_redir_txt ev_t_301 ev_t_dr_don SP_DRAKE
+    ret true
+  end
+  if or ev_req_eq u0 n ev_t_dm_cuda ev_req_eq u0 n ev_t_dm_wcuda
+    x = ev_send_redir_txt ev_t_301 ev_t_dr_cuda SP_DRAKE
+    ret true
+  end
+  if or ev_req_eq u0 n ev_t_dm_cva ev_req_eq u0 n ev_t_dm_wcva
+    x = ev_send_redir_txt ev_t_301 ev_t_dr_cva SP_DRAKE
+    ret true
+  end
+  if ev_req_eq u0 n ev_t_dm_info
+    x = ev_send_redir_txt ev_t_301 ev_t_dr_info SP_DRAKE
+    ret true
+  end
+  if or ev_req_eq u0 n ev_t_dm_sym ev_req_eq u0 n ev_t_dm_wsym
+    x = ev_send_redir_txt ev_t_301 ev_t_dr_sym SP_DRAKE
+    ret true
+  end
+  if or ev_req_eq u0 n ev_t_dm_cont ev_req_eq u0 n ev_t_dm_wcont
+    x = ev_send_redir_txt ev_t_301 ev_t_dr_cont SP_DRAKE
+    ret true
+  end
+  ret false
+end
+
 fn ev_route_drake to void
   h0 = get g_ev_rmeta RM_HOST0
   hnp = get g_ev_rmeta RM_HOST_NP
@@ -1367,6 +1432,9 @@ fn ev_route_drake to void
   mc = get g_ev_rmeta RM_METHOD
   if and ne mc 1 ne mc 2
     x = ev_send_small ev_t_405 ev_t_b405 1
+    ret
+  end
+  if ev_drake_moved u0 sub q1 u0
     ret
   end
   if eq get g_ev_croot_len 0 0
